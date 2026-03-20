@@ -68,8 +68,12 @@ export async function scanDirectory(
     }
 
     return entries.sort((a, b) => {
-        if (a.isDirectory && !b.isDirectory) return -1;
-        if (!a.isDirectory && b.isDirectory) return 1;
+        if (a.isDirectory && !b.isDirectory) {
+            return -1;
+        }
+        if (!a.isDirectory && b.isDirectory) {
+            return 1;
+        }
         return a.name.localeCompare(b.name);
     });
 }
@@ -91,7 +95,9 @@ export function compareTrees(left: FileEntry[], right: FileEntry[]): ComparisonR
     function buildMap(entries: FileEntry[], map: Map<string, FileEntry>) {
         entries.forEach(entry => {
             map.set(entry.relativePath, entry);
-            if (entry.children) buildMap(entry.children, map);
+            if (entry.children) {
+                buildMap(entry.children, map);
+            }
         });
     }
 

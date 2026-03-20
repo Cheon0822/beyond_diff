@@ -1,71 +1,41 @@
-# beyond-diff README
+# Beyond Diff
 
-This is the README for your extension "beyond-diff". After writing up a brief description, we recommend including the following sections.
+**Beyond Diff** is a premium, high-performance folder and file comparison tool built directly into VS Code. Designed for developers who need more than just simple diffs, it offers a sophisticated UI and powerful filtering capabilities.
 
-## Features
+![Beyond Diff Icon](media/icon.png)
 
-Describe specific features of your extension including screenshots of your extension in action. Image paths are relative to this README file.
+## ✨ Key Features
 
-For example if there is an image subfolder under your extension project workspace:
+-   **Smart Extension Filtering**: Focus only on the files that matter. Include or exclude specific file extensions (e.g., `.ts, .js`) with persistent settings that stay across sessions.
+-   **Explorer Context Menu Integration**: 
+    -   Right-click any file/folder to `Select Left` or `Select Right`.
+    -   Select **two items** and right-click to instantly `Compare Selected`.
+-   **Intelligent Folder Color Propagation**: Save time by seeing differences at a glance. If any nested file differs, all parent folders are highlighted in **Red**.
+-   **Global Drag & Drop & Manual Entry**: Easily set comparison paths by dragging from your OS File Explorer or pasting absolute paths directly into the UI.
+-   **Unified UI**: Folder and File comparison combined into a single, streamlined interface.
+-   **Premium Dark Theme**: A modern, glassmorphism-inspired design that feels right at home in VS Code.
 
-\!\[feature X\]\(images/feature-x.png\)
+## 🚀 How to Use
 
-> Tip: Many popular extensions utilize animations. This is an excellent way to show off your extension! We recommend short, focused animations that are easy to follow.
+1.  **Select Paths**:
+    -   Use the **📁 Folder** or **📄 File** buttons.
+    -   Or right-click items in the VS Code Explorer and select **Beyond Diff: Select Left/Right**.
+    -   Or drag and drop from your OS Explorer.
+2.  **Apply Filters**: type extensions in the **Include** or **Exclude** boxes (e.g., `.ts, .json`).
+3.  **Compare**: Click the **Compare** button to see the results.
+4.  **Drill Down**: Follow the red folders to find differences. Click any file to open the standard VS Code side-by-side diff view.
 
-## Requirements
+## 🛠 Commands
 
-If you have any requirements or dependencies, add a section describing those and how to install and configure them.
+-   `Beyond Diff: Open`: Opens the main comparison dashboard.
+-   `Beyond Diff: Select Left`: Assigns the selected item to the left side.
+-   `Beyond Diff: Select Right`: Assigns the selected item to the right side.
+-   `Beyond Diff: Compare Selected`: Directly compares two selected items.
 
-## Extension Settings
+## 🌈 Enjoy Comparing!
 
-Include if your extension adds any VS Code settings through the `contributes.configuration` extension point.
-
-For example:
-
-This extension contributes the following settings:
-
-* `myExtension.enable`: Enable/disable this extension.
-* `myExtension.thing`: Set to `blah` to do something.
-
-## Known Issues
-
-Calling out known issues can help limit users opening duplicate issues against your extension.
-
-## Release Notes
-
-Users appreciate release notes as you update your extension.
-
-### 1.0.0
-
-Initial release of ...
-
-### 1.0.1
-
-Fixed issue #.
-
-### 1.1.0
-
-Added features X, Y, and Z.
+Beyond Diff was built to make code reviews and project synchronization a breeze. If you like it, please rate it on the Marketplace!
 
 ---
-
-## Following extension guidelines
-
-Ensure that you've read through the extensions guidelines and follow the best practices for creating your extension.
-
-* [Extension Guidelines](https://code.visualstudio.com/api/references/extension-guidelines)
-
-## Working with Markdown
-
-You can author your README using Visual Studio Code. Here are some useful editor keyboard shortcuts:
-
-* Split the editor (`Cmd+\` on macOS or `Ctrl+\` on Windows and Linux).
-* Toggle preview (`Shift+Cmd+V` on macOS or `Shift+Ctrl+V` on Windows and Linux).
-* Press `Ctrl+Space` (Windows, Linux, macOS) to see a list of Markdown snippets.
-
-## For more information
-
-* [Visual Studio Code's Markdown Support](http://code.visualstudio.com/docs/languages/markdown)
-* [Markdown Syntax Reference](https://help.github.com/articles/markdown-basics/)
-
-**Enjoy!**
+**Publisher**: CYG
+**Version**: 0.0.1

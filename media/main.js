@@ -49,7 +49,7 @@
         if (!body) return;
 
         if (!leftPath && !rightPath) {
-            body.innerHTML = '<div class="empty-state">Select items to compare. You can also drag & drop here!</div>';
+            body.innerHTML = '<div class="empty-state">Select items to compare. Click path text to paste a path manually!</div>';
             return;
         }
 
@@ -59,15 +59,14 @@
         if (leftEntries) flattenEntries(leftEntries, allPaths, 'left');
         if (rightEntries) flattenEntries(rightEntries, allPaths, 'right');
 
-        // Special case for single file comparison if not in a folder tree
         if (!leftEntries && leftPath) {
-            const name = leftPath.split(/[\\/]/).pop();
+            const name = leftPath.split(/[\\/]/).pop() || leftPath;
             const existing = allPaths.get(name) || { left: null, right: null };
             existing.left = { name, relativePath: name, isDirectory: false };
             allPaths.set(name, existing);
         }
         if (!rightEntries && rightPath) {
-            const name = rightPath.split(/[\\/]/).pop();
+            const name = rightPath.split(/[\\/]/).pop() || rightPath;
             const existing = allPaths.get(name) || { left: null, right: null };
             existing.right = { name, relativePath: name, isDirectory: false };
             allPaths.set(name, existing);
@@ -153,6 +152,30 @@
         vscode.postMessage({ command: 'selectFile', side: side });
     };
 
+    let activeSideForInput = null;
+    window.showManualInput = function(side) {
+        activeSideForInput = side;
+        const modal = document.getElementById('manual-path-modal');
+        const input = document.getElementById('manual-path-input');
+        const currentPath = side === 'left' ? leftPath : rightPath;
+        input.value = currentPath || '';
+        modal.classList.add('active');
+        input.focus();
+        input.select();
+    };
+
+    window.closeManualInput = function() {
+        document.getElementById('manual-path-modal').classList.remove('active');
+    };
+
+    window.submitManualPath = function() {
+        const path = document.getElementById('manual-path-input').value.trim();
+        if (path) {
+            vscode.postMessage({ command: 'onDrop', side: activeSideForInput, path: path });
+        }
+        closeManualInput();
+    };
+
     window.switchTab = function(tab) {
         currentTab = tab;
         document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -173,54 +196,17 @@
         reRenderUnifiedTree();
     };
 
-    // --- Global Intuitive Drag and Drop ---
-    const overlay = document.getElementById('drop-overlay');
-    const dropSides = document.querySelectorAll('.drop-side');
-    let dragCounter = 0;
-
-    window.addEventListener('dragenter', (e) => {
-        e.preventDefault();
-        dragCounter++;
-        if (dragCounter === 1) {
-            overlay.classList.add('active');
-        }
-    });
-
-    window.addEventListener('dragleave', (e) => {
-        dragCounter--;
-        if (dragCounter === 0) {
-            overlay.classList.remove('active');
-        }
-    });
-
+    // Global listeners for DnD guidance
     window.addEventListener('dragover', (e) => {
         e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
     });
 
-    dropSides.forEach(side => {
-        side.addEventListener('dragenter', () => side.classList.add('drag-over'));
-        side.addEventListener('dragleave', () => side.classList.remove('drag-over'));
-        side.addEventListener('drop', (e) => {
-            e.preventDefault();
-            dragCounter = 0;
-            overlay.classList.remove('active');
-            side.classList.remove('drag-over');
-            
-            const targetSide = side.getAttribute('data-side');
-            let path = '';
-            if (e.dataTransfer.items) {
-                for (let i = 0; i < e.dataTransfer.items.length; i++) {
-                    if (e.dataTransfer.items[i].kind === 'string' && e.dataTransfer.items[i].type === 'text/plain') {
-                        path = e.dataTransfer.getData('text/plain');
-                    }
-                }
-            }
-            if (!path) path = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text/uri-list');
-            
-            if (path && (path.includes('/') || path.includes('\\'))) {
-                path = path.split('\n')[0].trim();
-                vscode.postMessage({ command: 'onDrop', side: targetSide, path: path });
-            }
+    window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        vscode.postMessage({ 
+            command: 'alert', 
+            text: 'VS Code Webview security blocks getting file paths from Drag & Drop. Please click the path text and paste the path manually, or use the Select icons.'
         });
     });
 
@@ -259,4 +245,16 @@
     });
 
     vscode.postMessage({ command: 'ready' });
+
+    // Click path text for manual entry
+    document.getElementById('left-path').onclick = () => window.showManualInput('left');
+    document.getElementById('right-path').onclick = () => window.showManualInput('right');
+    
+    // Close modal on Esc or outside click
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeManualInput();
+        if (e.key === 'Enter' && document.getElementById('manual-path-modal').classList.contains('active')) {
+            submitManualPath();
+        }
+    });
 }());

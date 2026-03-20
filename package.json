@@ -16,8 +16,30 @@
       {
         "command": "beyond-diff.open",
         "title": "Beyond Diff: Open"
+      },
+      {
+        "command": "beyond-diff.selectLeft",
+        "title": "Beyond Diff: Select Left"
+      },
+      {
+        "command": "beyond-diff.selectRight",
+        "title": "Beyond Diff: Select Right"
       }
-    ]
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "beyond-diff.selectLeft",
+          "group": "navigation",
+          "when": "explorerResourceIsFolder || explorerResourceIsFile"
+        },
+        {
+          "command": "beyond-diff.selectRight",
+          "group": "navigation",
+          "when": "explorerResourceIsFolder || explorerResourceIsFile"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run package",

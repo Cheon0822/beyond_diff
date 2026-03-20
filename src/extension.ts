@@ -8,11 +8,17 @@ import { scanDirectory, compareTrees, FileEntry } from './comparisonEngine';
 export function activate(context: vscode.ExtensionContext) {
 	console.log('Beyond Diff: Activating...');
 
-	const disposable = vscode.commands.registerCommand('beyond-diff.open', () => {
-		BeyondDiffPanel.createOrShow(context);
-	});
-
-	context.subscriptions.push(disposable);
+	context.subscriptions.push(
+		vscode.commands.registerCommand('beyond-diff.open', () => {
+			BeyondDiffPanel.createOrShow(context);
+		}),
+		vscode.commands.registerCommand('beyond-diff.selectLeft', (uri: vscode.Uri) => {
+			BeyondDiffPanel.selectPath(context, 'left', uri);
+		}),
+		vscode.commands.registerCommand('beyond-diff.selectRight', (uri: vscode.Uri) => {
+			BeyondDiffPanel.selectPath(context, 'right', uri);
+		})
+	);
 }
 
 /**
@@ -36,6 +42,46 @@ class BeyondDiffPanel {
 	private _leftEntries: FileEntry[] | undefined;
 	private _rightEntries: FileEntry[] | undefined;
 	private _tempFiles: vscode.Uri[] = [];
+
+	public static async selectPath(context: vscode.ExtensionContext, side: 'left' | 'right', uri: vscode.Uri) {
+		BeyondDiffPanel.createOrShow(context);
+		if (BeyondDiffPanel.currentPanel) {
+			const path = uri.fsPath;
+			const fs = require('fs');
+			if (fs.existsSync(path)) {
+				const stats = fs.statSync(path);
+				if (stats.isDirectory()) {
+					const entries = await scanDirectory(path);
+					if (side === 'left') {
+						BeyondDiffPanel.currentPanel._leftPath = path;
+						BeyondDiffPanel.currentPanel._leftEntries = entries;
+					} else {
+						BeyondDiffPanel.currentPanel._rightPath = path;
+						BeyondDiffPanel.currentPanel._rightEntries = entries;
+					}
+					BeyondDiffPanel.currentPanel._panel.webview.postMessage({
+						command: 'folderSelected',
+						side: side,
+						path: path,
+						entries: entries
+					});
+				} else {
+					if (side === 'left') {
+						BeyondDiffPanel.currentPanel._leftPath = path;
+						BeyondDiffPanel.currentPanel._leftEntries = undefined;
+					} else {
+						BeyondDiffPanel.currentPanel._rightPath = path;
+						BeyondDiffPanel.currentPanel._rightEntries = undefined;
+					}
+					BeyondDiffPanel.currentPanel._panel.webview.postMessage({
+						command: 'fileSelected',
+						side: side,
+						path: path
+					});
+				}
+			}
+		}
+	}
 
 	public static createOrShow(context: vscode.ExtensionContext) {
 		const extensionUri = context.extensionUri;
@@ -199,15 +245,28 @@ class BeyondDiffPanel {
 					case 'onDrop':
 						if (message.path) {
 							let dropPath = message.path;
-							if (dropPath.startsWith('file:///')) {
-								dropPath = dropPath.substring(8);
+							console.log('Original drop path:', dropPath);
+
+							// Handle file:// URIs
+							if (dropPath.startsWith('file://')) {
+								dropPath = dropPath.slice(7);
+								// On Windows, file:///c:/... starts with /c:/
 								if (process.platform === 'win32' && dropPath.startsWith('/')) {
-									dropPath = dropPath.substring(1);
+									dropPath = dropPath.slice(1);
 								}
 							}
-							dropPath = decodeURIComponent(dropPath);
+							
+							try {
+								dropPath = decodeURIComponent(dropPath);
+							} catch (e) {
+								console.error('Failed to decode drop path:', e);
+							}
 							
 							const fs = require('fs');
+							const path = require('path');
+							dropPath = path.normalize(dropPath);
+							console.log('Processed drop path:', dropPath);
+							
 							if (fs.existsSync(dropPath)) {
 								const stats = fs.statSync(dropPath);
 								if (stats.isDirectory()) {
@@ -240,7 +299,8 @@ class BeyondDiffPanel {
 									});
 								}
 							} else {
-								vscode.window.showErrorMessage(`File not found: ${dropPath}`);
+								console.error(`Path not found after processing: ${dropPath}`);
+								this._panel.webview.postMessage({ command: 'alert', text: `Path not found: ${dropPath}` });
 							}
 						}
 						return;
@@ -420,13 +480,16 @@ class BeyondDiffPanel {
 						<button id="compare-btn">Compare</button>
 					</div>
 
-					<!-- Global Drop Overlay -->
-					<div id="drop-overlay" class="drop-overlay">
-						<div class="drop-side left" data-side="left">
-							<div class="drop-label">Drop Left Side Here</div>
-						</div>
-						<div class="drop-side right" data-side="right">
-							<div class="drop-label">Drop Right Side Here</div>
+					<!-- Manual Path Input Modal -->
+					<div id="manual-path-modal" class="modal-overlay">
+						<div class="modal-content">
+							<h3>Manual Path Entry</h3>
+							<p>Paste the absolute path from the clipboard.</p>
+							<input type="text" id="manual-path-input" placeholder="C:\path\to\your\folder_or_file">
+							<div class="modal-buttons">
+								<button class="primary-btn" onclick="submitManualPath()">OK</button>
+								<button class="secondary-btn" onclick="closeManualInput()">Cancel</button>
+							</div>
 						</div>
 					</div>
 				</div>

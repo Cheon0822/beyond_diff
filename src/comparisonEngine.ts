@@ -99,5 +99,23 @@ export function compareTrees(left: FileEntry[], right: FileEntry[]): ComparisonR
         }
     });
 
+    // Post-process: Propagate differences up to parent folders
+    const paths = Object.keys(result).sort((a, b) => b.length - a.length); // Process deepest first
+    paths.forEach(path => {
+        const status = result[path];
+        if (status !== 'same') {
+            const segments = path.split(/[\\/]/);
+            if (segments.length > 1) {
+                for (let i = 1; i < segments.length; i++) {
+                    const parentPath = segments.slice(0, i).join(path.includes('\\') ? '\\' : '/');
+                    // If father exists on both sides, mark it as different because of this child
+                    if (result[parentPath] === 'same') {
+                        result[parentPath] = 'different';
+                    }
+                }
+            }
+        }
+    });
+
     return result;
 }

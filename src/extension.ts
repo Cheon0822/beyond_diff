@@ -377,22 +377,22 @@ class BeyondDiffPanel {
 						<h1>Beyond Diff</h1>
 					</div>
 					<div class="tabs">
-						<div class="tab active" onclick="switchTab('folder')">Folder Compare</div>
-						<div class="tab" onclick="switchTab('file')">File Compare</div>
+						<div class="tab active" onclick="switchTab('compare')">Folder/File Compare</div>
 						<div class="tab" onclick="switchTab('text')">Text Compare</div>
 					</div>
 					<div class="compare-header">
 						<div class="path-bar">
 							<div class="path-selection">
-								<button onclick="selectFolder('left')">Left Folder</button>
-								<button onclick="selectFile('left')">Left File</button>
+								<button class="icon-btn" onclick="selectFolder('left')" title="Select Folder">📁</button>
+								<button class="icon-btn" onclick="selectFile('left')" title="Select File">📄</button>
 								<span id="left-path">No selection</span>
 							</div>
 							<div class="path-selection">
-								<button onclick="selectFolder('right')">Right Folder</button>
-								<button onclick="selectFile('right')">Right File</button>
+								<button class="icon-btn" onclick="selectFolder('right')" title="Select Folder">📁</button>
+								<button class="icon-btn" onclick="selectFile('right')" title="Select File">📄</button>
 								<span id="right-path">No selection</span>
 							</div>
+							<button class="clear-btn" onclick="clearPaths()" title="Reset All">Clear</button>
 						</div>
 					</div>
 					<div class="container active" id="compare-container">
@@ -402,8 +402,7 @@ class BeyondDiffPanel {
 								<div class="header-cell">Right Side</div>
 							</div>
 							<div class="diff-body" id="diff-body">
-								<!-- Merged rows will be rendered here -->
-								<div class="empty-state">Select folders or files to compare</div>
+								<div class="empty-state">Select items to compare. You can also drag & drop here!</div>
 							</div>
 						</div>
 					</div>
@@ -419,6 +418,16 @@ class BeyondDiffPanel {
 					</div>
 					<div class="toolbar">
 						<button id="compare-btn">Compare</button>
+					</div>
+
+					<!-- Global Drop Overlay -->
+					<div id="drop-overlay" class="drop-overlay">
+						<div class="drop-side left" data-side="left">
+							<div class="drop-label">Drop Left Side Here</div>
+						</div>
+						<div class="drop-side right" data-side="right">
+							<div class="drop-label">Drop Right Side Here</div>
+						</div>
 					</div>
 				</div>
 				<script nonce="${nonce}" src="${scriptUri}"></script>

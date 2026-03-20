@@ -1,19 +1,13 @@
 (function () {
     const vscode = acquireVsCodeApi();
 
-    window.selectFolder = function(side) {
-        vscode.postMessage({
-            command: 'selectFolder',
-            side: side
-        });
-    };
-
     let leftPath = null;
     let rightPath = null;
     let leftEntries = null;
     let rightEntries = null;
     let comparisonResults = null;
-    let currentTab = 'folder';
+    let currentTab = 'compare';
+    const collapsedPaths = new Set();
 
     function flattenEntries(entries, map, side) {
         if (!entries) return;
@@ -27,70 +21,102 @@
         });
     }
 
+    window.toggleFold = function(path, event) {
+        if (event) event.stopPropagation();
+        if (collapsedPaths.has(path)) {
+            collapsedPaths.delete(path);
+        } else {
+            collapsedPaths.add(path);
+        }
+        reRenderUnifiedTree();
+    };
+
+    window.clearPaths = function() {
+        leftPath = null;
+        rightPath = null;
+        leftEntries = null;
+        rightEntries = null;
+        comparisonResults = null;
+        collapsedPaths.clear();
+        document.getElementById('left-path').textContent = 'No selection';
+        document.getElementById('right-path').textContent = 'No selection';
+        reRenderUnifiedTree();
+        vscode.postMessage({ command: 'alert', text: 'Paths cleared' });
+    };
+
     function reRenderUnifiedTree() {
         const body = document.getElementById('diff-body');
         if (!body) return;
 
         if (!leftPath && !rightPath) {
-            body.innerHTML = '<div class="empty-state">Select folders or files to compare</div>';
+            body.innerHTML = '<div class="empty-state">Select items to compare. You can also drag & drop here!</div>';
             return;
         }
 
         body.innerHTML = '';
 
-        // Create a map of all unique relative paths
         const allPaths = new Map();
+        if (leftEntries) flattenEntries(leftEntries, allPaths, 'left');
+        if (rightEntries) flattenEntries(rightEntries, allPaths, 'right');
 
-        if (leftEntries) {
-            flattenEntries(leftEntries, allPaths, 'left');
-        } else if (leftPath && currentTab === 'file') {
+        // Special case for single file comparison if not in a folder tree
+        if (!leftEntries && leftPath) {
             const name = leftPath.split(/[\\/]/).pop();
-            allPaths.set(name, { left: { name, relativePath: name, isDirectory: false }, right: null });
+            const existing = allPaths.get(name) || { left: null, right: null };
+            existing.left = { name, relativePath: name, isDirectory: false };
+            allPaths.set(name, existing);
         }
-
-        if (rightEntries) {
-            flattenEntries(rightEntries, allPaths, 'right');
-        } else if (rightPath && currentTab === 'file') {
+        if (!rightEntries && rightPath) {
             const name = rightPath.split(/[\\/]/).pop();
             const existing = allPaths.get(name) || { left: null, right: null };
             existing.right = { name, relativePath: name, isDirectory: false };
             allPaths.set(name, existing);
         }
 
-        // Sort paths: Alphabetical but keeping relative structure logical
-        const sortedPaths = Array.from(allPaths.keys()).sort((a, b) => {
-            // Sort by path segments to keep folders and their contents together
-            return a.localeCompare(b);
-        });
-
-        if (sortedPaths.length === 0) {
-            body.innerHTML = '<div class="empty-state">No files to display</div>';
-            return;
-        }
+        const sortedPaths = Array.from(allPaths.keys()).sort((a, b) => a.localeCompare(b));
 
         sortedPaths.forEach(path => {
+            const segments = path.split(/[\\/]/);
+            let isHidden = false;
+            let currentParent = '';
+            for (let i = 0; i < segments.length - 1; i++) {
+                currentParent = currentParent ? `${currentParent}/${segments[i]}` : segments[i];
+                const checkPath = path.includes('\\') ? currentParent.replace(/\//g, '\\') : currentParent;
+                if (collapsedPaths.has(checkPath)) {
+                    isHidden = true;
+                    break;
+                }
+            }
+            if (isHidden) return;
+
             const data = allPaths.get(path);
             const row = document.createElement('div');
             row.className = 'diff-row';
             
-            // Indentation - apply to cells, not the row!
-            const depth = path.split(/[\\/]/).length - 1;
-            const indentation = (depth * 25) + 15; // 25px per level + 15px base
+            const depth = segments.length - 1;
+            const indentation = (depth * 25) + 15;
             
+            let status = (comparisonResults && comparisonResults[path]) ? comparisonResults[path] : '';
             let statusClass = '';
-            if (comparisonResults && comparisonResults[path]) {
-                statusClass = `diff-${comparisonResults[path]}`;
+            if (status) {
+                if (status === 'same') statusClass = 'diff-same';
+                else statusClass = 'diff-modified';
             }
+
+            const isDir = (data.left?.isDirectory || data.right?.isDirectory);
 
             // Left Cell
             const leftCell = document.createElement('div');
             leftCell.className = 'diff-cell left';
             leftCell.style.paddingLeft = `${indentation}px`;
             if (data.left) {
-                const icon = data.left.isDirectory ? '📁' : '📄';
-                leftCell.innerHTML = `<span class="icon">${icon}</span><span class="label ${statusClass}">${data.left.name}</span>`;
+                const foldIcon = isDir ? `<span class="fold-icon" onclick="toggleFold('${path}', event)">${collapsedPaths.has(path) ? '▶' : '▼'}</span>` : '<span class="fold-icon"></span>';
+                const fileIcon = data.left.isDirectory ? '📁' : '📄';
+                leftCell.innerHTML = `${foldIcon}<span class="icon">${fileIcon}</span><span class="label ${statusClass}">${data.left.name}</span>`;
                 if (!data.left.isDirectory) {
                     leftCell.onclick = () => vscode.postMessage({ command: 'openDiff', relativePath: path });
+                } else {
+                    leftCell.onclick = (e) => toggleFold(path, e);
                 }
             } else {
                 leftCell.classList.add('placeholder-cell');
@@ -102,10 +128,13 @@
             rightCell.className = 'diff-cell right';
             rightCell.style.paddingLeft = `${indentation}px`;
             if (data.right) {
-                const icon = data.right.isDirectory ? '📁' : '📄';
-                rightCell.innerHTML = `<span class="icon">${icon}</span><span class="label ${statusClass}">${data.right.name}</span>`;
+                const foldIcon = isDir ? `<span class="fold-icon" onclick="toggleFold('${path}', event)">${collapsedPaths.has(path) ? '▶' : '▼'}</span>` : '<span class="fold-icon"></span>';
+                const fileIcon = data.right.isDirectory ? '📁' : '📄';
+                rightCell.innerHTML = `${foldIcon}<span class="icon">${fileIcon}</span><span class="label ${statusClass}">${data.right.name}</span>`;
                 if (!data.right.isDirectory) {
                     rightCell.onclick = () => vscode.postMessage({ command: 'openDiff', relativePath: path });
+                } else {
+                    rightCell.onclick = (e) => toggleFold(path, e);
                 }
             } else {
                 rightCell.classList.add('placeholder-cell');
@@ -120,6 +149,10 @@
         vscode.postMessage({ command: 'selectFolder', side: side });
     };
 
+    window.selectFile = function(side) {
+        vscode.postMessage({ command: 'selectFile', side: side });
+    };
+
     window.switchTab = function(tab) {
         currentTab = tab;
         document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -129,84 +162,80 @@
         if (tab === 'text') {
             document.getElementById('compare-container').classList.remove('active');
             document.getElementById('text-container').classList.add('active');
+            document.querySelector('.compare-header').style.display = 'none';
         } else {
             document.getElementById('text-container').classList.remove('active');
             document.getElementById('compare-container').classList.add('active');
+            document.querySelector('.compare-header').style.display = 'block';
         }
         
         vscode.postMessage({ command: 'switchTab', tab: tab });
-        comparisonResults = null;
         reRenderUnifiedTree();
     };
 
-    window.selectFile = function(side) {
-        vscode.postMessage({ command: 'selectFile', side: side });
-    };
+    // --- Global Intuitive Drag and Drop ---
+    const overlay = document.getElementById('drop-overlay');
+    const dropSides = document.querySelectorAll('.drop-side');
+    let dragCounter = 0;
 
-    // Robust Drag and Drop
-    function setupDnD() {
-        document.querySelectorAll('.path-selection').forEach((panel, index) => {
-            const side = index === 0 ? 'left' : 'right';
+    window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragCounter++;
+        if (dragCounter === 1) {
+            overlay.classList.add('active');
+        }
+    });
+
+    window.addEventListener('dragleave', (e) => {
+        dragCounter--;
+        if (dragCounter === 0) {
+            overlay.classList.remove('active');
+        }
+    });
+
+    window.addEventListener('dragover', (e) => {
+        e.preventDefault();
+    });
+
+    dropSides.forEach(side => {
+        side.addEventListener('dragenter', () => side.classList.add('drag-over'));
+        side.addEventListener('dragleave', () => side.classList.remove('drag-over'));
+        side.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dragCounter = 0;
+            overlay.classList.remove('active');
+            side.classList.remove('drag-over');
             
-            panel.addEventListener('dragover', (e) => {
-                e.preventDefault();
-                panel.style.background = 'rgba(255, 255, 255, 0.1)';
-            });
-
-            panel.addEventListener('dragleave', () => {
-                panel.style.background = '';
-            });
-
-            panel.addEventListener('drop', (e) => {
-                e.preventDefault();
-                panel.style.background = '';
-                
-                let path = '';
-                if (e.dataTransfer.items) {
-                    for (let i = 0; i < e.dataTransfer.items.length; i++) {
-                        if (e.dataTransfer.items[i].kind === 'string' && e.dataTransfer.items[i].type === 'text/plain') {
-                            path = e.dataTransfer.getData('text/plain');
-                        }
+            const targetSide = side.getAttribute('data-side');
+            let path = '';
+            if (e.dataTransfer.items) {
+                for (let i = 0; i < e.dataTransfer.items.length; i++) {
+                    if (e.dataTransfer.items[i].kind === 'string' && e.dataTransfer.items[i].type === 'text/plain') {
+                        path = e.dataTransfer.getData('text/plain');
                     }
                 }
-                
-                if (!path) {
-                    path = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text/uri-list');
-                }
-
-                if (path && (path.includes('/') || path.includes('\\'))) {
-                    path = path.split('\n')[0].trim();
-                    vscode.postMessage({ command: 'onDrop', side: side, path: path });
-                }
-            });
+            }
+            if (!path) path = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text/uri-list');
+            
+            if (path && (path.includes('/') || path.includes('\\'))) {
+                path = path.split('\n')[0].trim();
+                vscode.postMessage({ command: 'onDrop', side: targetSide, path: path });
+            }
         });
-    }
-    setupDnD();
+    });
 
     window.addEventListener('message', event => {
         const message = event.data;
         switch (message.command) {
             case 'folderSelected':
-                if (message.side === 'left') {
-                    leftPath = message.path;
-                    leftEntries = message.entries;
-                    document.getElementById('left-path').textContent = leftPath;
-                } else {
-                    rightPath = message.path;
-                    rightEntries = message.entries;
-                    document.getElementById('right-path').textContent = rightPath;
-                }
-                comparisonResults = null;
-                reRenderUnifiedTree();
-                break;
             case 'fileSelected':
                 if (message.side === 'left') {
                     leftPath = message.path;
-                    leftEntries = null;
+                    leftEntries = message.entries || null;
                     document.getElementById('left-path').textContent = leftPath;
                 } else {
                     rightPath = message.path;
-                    rightEntries = null;
+                    rightEntries = message.entries || null;
                     document.getElementById('right-path').textContent = rightPath;
                 }
                 comparisonResults = null;

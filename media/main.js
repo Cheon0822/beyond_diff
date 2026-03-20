@@ -9,18 +9,88 @@
     };
 
     let comparisonResults = null;
+    let currentTab = 'folder';
+
+    window.switchTab = function(tab) {
+        currentTab = tab;
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelector(`.tab[onclick="switchTab('${tab}')"]`).classList.add('active');
+
+        if (tab === 'text') {
+            document.getElementById('compare-container').classList.remove('active');
+            document.getElementById('text-container').classList.add('active');
+        } else {
+            document.getElementById('text-container').classList.remove('active');
+            document.getElementById('compare-container').classList.add('active');
+            // 'folder' and 'file' share the same container but can have different logic if needed
+        }
+        
+        comparisonResults = null;
+        reRenderTrees();
+    };
+
+    window.selectFile = function(side) {
+        vscode.postMessage({
+            command: 'selectFile',
+            side: side
+        });
+    };
+
+    // Drag and Drop support
+    ['left', 'right'].forEach(side => {
+        const panel = document.getElementById(`${side}-panel`);
+        
+        panel.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            panel.classList.add('drag-over');
+        });
+
+        panel.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            panel.classList.remove('drag-over');
+        });
+
+        panel.addEventListener('drop', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            panel.classList.remove('drag-over');
+            
+            const files = e.dataTransfer.files;
+            if (files && files.length > 0) {
+                // In VS Code Webview, we might not get the full path directly due to security
+                // but if dropped from explorer, VS Code might handle it or we use URI
+                // For now, let's notify the extension to handle the drop if possible
+                vscode.postMessage({
+                    command: 'onDrop',
+                    side: side,
+                    fileName: files[0].name
+                });
+            }
+        });
+    });
 
     window.addEventListener('message', event => {
         const message = event.data;
         switch (message.command) {
             case 'folderSelected':
+            case 'fileSelected':
                 const pathId = `${message.side}-path`;
                 const treeId = `${message.side}-tree`;
                 document.getElementById(pathId).textContent = message.path;
                 const treeContainer = document.getElementById(treeId);
                 treeContainer.innerHTML = '';
-                treeContainer.dataset.entries = JSON.stringify(message.entries);
-                renderTree(message.entries, treeContainer, 0, message.side);
+                
+                if (message.entries) {
+                    treeContainer.dataset.entries = JSON.stringify(message.entries);
+                    renderTree(message.entries, treeContainer, 0, message.side);
+                } else {
+                    // It's a single file
+                    treeContainer.innerHTML = `<div class="tree-item file same"><span class="icon">📄</span><span class="label">${message.path.split(/[\\/]/).pop()}</span></div>`;
+                    treeContainer.dataset.entries = '';
+                    treeContainer.dataset.filePath = message.path;
+                }
                 break;
             case 'comparisonResults':
                 comparisonResults = message.results;
@@ -82,8 +152,18 @@
     }
 
     document.getElementById('compare-btn').addEventListener('click', () => {
-        vscode.postMessage({
-            command: 'compare'
-        });
+        if (currentTab === 'text') {
+            const leftText = document.getElementById('left-text').value;
+            const rightText = document.getElementById('right-text').value;
+            vscode.postMessage({
+                command: 'compareText',
+                leftText,
+                rightText
+            });
+        } else {
+            vscode.postMessage({
+                command: 'compare'
+            });
+        }
     });
 }());

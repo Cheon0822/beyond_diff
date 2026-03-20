@@ -33,6 +33,7 @@ class BeyondDiffPanel {
 	private _rightPath: string | undefined;
 	private _leftEntries: FileEntry[] | undefined;
 	private _rightEntries: FileEntry[] | undefined;
+	private _tempFiles: vscode.Uri[] = [];
 
 	public static createOrShow(extensionUri: vscode.Uri) {
 		const column = vscode.window.activeTextEditor
@@ -123,12 +124,62 @@ class BeyondDiffPanel {
 						return;
 					case 'compare':
 						if (this._leftEntries && this._rightEntries) {
+							// Folder comparison
 							const results = compareTrees(this._leftEntries, this._rightEntries);
 							this._panel.webview.postMessage({
 								command: 'comparisonResults',
 								results: results
 							});
+						} else if (this._leftPath && this._rightPath) {
+							// Individual file comparison
+							const leftUri = vscode.Uri.file(this._leftPath);
+							const rightUri = vscode.Uri.file(this._rightPath);
+							vscode.commands.executeCommand('vscode.diff', leftUri, rightUri, 'File Comparison');
 						}
+						return;
+					case 'selectFile':
+						const fileUri = await vscode.window.showOpenDialog({
+							canSelectFolders: false,
+							canSelectFiles: true,
+							canSelectMany: false,
+							openLabel: 'Select File for Comparison'
+						});
+						if (fileUri && fileUri[0]) {
+							const path = fileUri[0].fsPath;
+							if (message.side === 'left') {
+								this._leftPath = path;
+								this._leftEntries = undefined;
+							} else {
+								this._rightPath = path;
+								this._rightEntries = undefined;
+							}
+							this._panel.webview.postMessage({
+								command: 'fileSelected',
+								side: message.side,
+								path: path
+							});
+						}
+						return;
+					case 'compareText':
+						if (message.leftText !== undefined && message.rightText !== undefined) {
+							const tmp = require('os').tmpdir();
+							const pathChar = require('path').sep;
+							const leftTmpPath = require('path').join(tmp, `beyond-diff-left-${Date.now()}.txt`);
+							const rightTmpPath = require('path').join(tmp, `beyond-diff-right-${Date.now()}.txt`);
+							
+							require('fs').writeFileSync(leftTmpPath, message.leftText);
+							require('fs').writeFileSync(rightTmpPath, message.rightText);
+							
+							const leftUri = vscode.Uri.file(leftTmpPath);
+							const rightUri = vscode.Uri.file(rightTmpPath);
+							
+							this._tempFiles.push(leftUri, rightUri);
+							
+							vscode.commands.executeCommand('vscode.diff', leftUri, rightUri, 'Text Comparison');
+						}
+						return;
+					case 'onDrop':
+						vscode.window.showInformationMessage(`Dropped: ${message.fileName} on ${message.side} side. (Full path access is limited in Webview, please use Select buttons for now)`);
 						return;
 					case 'openDiff':
 						if (this._leftPath && this._rightPath) {
@@ -157,6 +208,16 @@ class BeyondDiffPanel {
 
 	public dispose() {
 		BeyondDiffPanel.currentPanel = undefined;
+
+		// Clean up temporary files
+		const fs = require('fs');
+		this._tempFiles.forEach(uri => {
+			if (fs.existsSync(uri.fsPath)) {
+				try {
+					fs.unlinkSync(uri.fsPath);
+				} catch (e) {}
+			}
+		});
 
 		// Clean up our resources
 		this._panel.dispose();
@@ -201,20 +262,41 @@ class BeyondDiffPanel {
 					<div class="header">
 						<h1>Beyond Diff</h1>
 					</div>
-					<div class="container">
+					<div class="tabs">
+						<div class="tab active" onclick="switchTab('folder')">Folder Compare</div>
+						<div class="tab" onclick="switchTab('file')">File Compare</div>
+						<div class="tab" onclick="switchTab('text')">Text Compare</div>
+					</div>
+					<div class="container active" id="compare-container">
 						<div class="side-panel" id="left-panel">
 							<div class="panel-header">
-								<button onclick="selectFolder('left')">Select Left Folder</button>
-								<span id="left-path">No folder selected</span>
+								<button onclick="selectFolder('left')">Select Folder</button>
+								<button onclick="selectFile('left')">Select File</button>
+								<span id="left-path">No selection</span>
 							</div>
-							<div class="tree-container" id="left-tree"></div>
+							<div class="tree-container" id="left-tree">
+								<div class="drop-zone-overlay">Drop Folder/File Here</div>
+							</div>
 						</div>
 						<div class="side-panel" id="right-panel">
 							<div class="panel-header">
-								<button onclick="selectFolder('right')">Select Right Folder</button>
-								<span id="right-path">No folder selected</span>
+								<button onclick="selectFolder('right')">Select Folder</button>
+								<button onclick="selectFile('right')">Select File</button>
+								<span id="right-path">No selection</span>
 							</div>
-							<div class="tree-container" id="right-tree"></div>
+							<div class="tree-container" id="right-tree">
+								<div class="drop-zone-overlay">Drop Folder/File Here</div>
+							</div>
+						</div>
+					</div>
+					<div class="text-compare-container" id="text-container">
+						<div class="text-panel">
+							<label>Left Text</label>
+							<textarea id="left-text" placeholder="Paste left text here..."></textarea>
+						</div>
+						<div class="text-panel">
+							<label>Right Text</label>
+							<textarea id="right-text" placeholder="Paste right text here..."></textarea>
 						</div>
 					</div>
 					<div class="toolbar">

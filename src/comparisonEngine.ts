@@ -10,19 +10,32 @@ export interface FileEntry {
     children?: FileEntry[];
 }
 
+export interface FilterOptions {
+    includeExtensions?: string[];
+    excludeExtensions?: string[];
+}
+
 /**
  * Recursively scans a directory and returns a tree structure of FileEntry objects.
  */
-export async function scanDirectory(dirPath: string, rootPath: string = dirPath): Promise<FileEntry[]> {
+export async function scanDirectory(
+    dirPath: string, 
+    rootPath: string = dirPath, 
+    options?: FilterOptions
+): Promise<FileEntry[]> {
     const entries: FileEntry[] = [];
     const files = await fs.promises.readdir(dirPath, { withFileTypes: true });
+
+    const includeExts = options?.includeExtensions?.map(ext => ext.startsWith('.') ? ext.toLowerCase() : `.${ext.toLowerCase()}`);
+    const excludeExts = options?.excludeExtensions?.map(ext => ext.startsWith('.') ? ext.toLowerCase() : `.${ext.toLowerCase()}`);
 
     for (const file of files) {
         const fullPath = path.join(dirPath, file.name);
         const relativePath = path.relative(rootPath, fullPath);
         
         if (file.isDirectory()) {
-            const children = await scanDirectory(fullPath, rootPath);
+            const children = await scanDirectory(fullPath, rootPath, options);
+            // Only include directory if it's not excluded or we want to show all directories
             entries.push({
                 name: file.name,
                 relativePath,
@@ -30,14 +43,27 @@ export async function scanDirectory(dirPath: string, rootPath: string = dirPath)
                 children
             });
         } else {
-            const stats = await fs.promises.stat(fullPath);
-            entries.push({
-                name: file.name,
-                relativePath,
-                isDirectory: false,
-                size: stats.size,
-                mtime: stats.mtimeMs
-            });
+            const ext = path.extname(file.name).toLowerCase();
+            
+            // Check filters
+            let shouldInclude = true;
+            if (includeExts && includeExts.length > 0) {
+                shouldInclude = includeExts.includes(ext);
+            }
+            if (shouldInclude && excludeExts && excludeExts.length > 0) {
+                shouldInclude = !excludeExts.includes(ext);
+            }
+
+            if (shouldInclude) {
+                const stats = await fs.promises.stat(fullPath);
+                entries.push({
+                    name: file.name,
+                    relativePath,
+                    isDirectory: false,
+                    size: stats.size,
+                    mtime: stats.mtimeMs
+                });
+            }
         }
     }
 

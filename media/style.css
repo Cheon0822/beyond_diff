@@ -71,6 +71,46 @@ body {
     width: 100%;
 }
 
+.filters-bar {
+    display: flex;
+    gap: 15px;
+    padding: 8px 20px;
+    background: rgba(0, 0, 0, 0.2);
+    border-bottom: 1px solid var(--border-color);
+    align-items: center;
+}
+
+.filter-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+}
+
+.filter-group label {
+    font-size: 0.75rem;
+    font-weight: bold;
+    color: #666;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.filter-group input {
+    background: #0b0e14;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 4px 10px;
+    color: var(--text-color);
+    font-size: 0.8rem;
+    width: 100%;
+    transition: border-color 0.2s;
+}
+
+.filter-group input:focus {
+    border-color: var(--accent-color);
+    outline: none;
+}
+
 .path-selection {
     flex: 1;
     display: flex;

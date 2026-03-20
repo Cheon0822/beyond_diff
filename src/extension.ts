@@ -1,7 +1,7 @@
 // The module 'vscode' contains the VS Code extensibility API
 // Import the module and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
-import { scanDirectory, compareTrees, FileEntry } from './comparisonEngine';
+import { scanDirectory, compareTrees, FileEntry, FilterOptions } from './comparisonEngine';
 
 // This method is called when your extension is activated
 // Your extension is activated the very first time the command is executed
@@ -17,6 +17,9 @@ export function activate(context: vscode.ExtensionContext) {
 		}),
 		vscode.commands.registerCommand('beyond-diff.selectRight', (uri: vscode.Uri) => {
 			BeyondDiffPanel.selectPath(context, 'right', uri);
+		}),
+		vscode.commands.registerCommand('beyond-diff.compareSelected', (uri: vscode.Uri, uris: vscode.Uri[]) => {
+			BeyondDiffPanel.compareSelected(context, uris || [uri]);
 		})
 	);
 }
@@ -42,6 +45,8 @@ class BeyondDiffPanel {
 	private _leftEntries: FileEntry[] | undefined;
 	private _rightEntries: FileEntry[] | undefined;
 	private _tempFiles: vscode.Uri[] = [];
+	private _includeExtensions: string[] = [];
+	private _excludeExtensions: string[] = [];
 
 	public static async selectPath(context: vscode.ExtensionContext, side: 'left' | 'right', uri: vscode.Uri) {
 		BeyondDiffPanel.createOrShow(context);
@@ -51,7 +56,7 @@ class BeyondDiffPanel {
 			if (fs.existsSync(path)) {
 				const stats = fs.statSync(path);
 				if (stats.isDirectory()) {
-					const entries = await scanDirectory(path);
+					const entries = await scanDirectory(path, path, BeyondDiffPanel.currentPanel.getFilterOptions());
 					if (side === 'left') {
 						BeyondDiffPanel.currentPanel._leftPath = path;
 						BeyondDiffPanel.currentPanel._leftEntries = entries;
@@ -80,6 +85,111 @@ class BeyondDiffPanel {
 					});
 				}
 			}
+		}
+	}
+
+	public static async compareSelected(context: vscode.ExtensionContext, uris: vscode.Uri[]) {
+		if (!uris || uris.length < 2) {
+			vscode.window.showErrorMessage('Please select at least two items to compare.');
+			return;
+		}
+
+		BeyondDiffPanel.createOrShow(context);
+		if (BeyondDiffPanel.currentPanel) {
+			const leftUri = uris[0];
+			const rightUri = uris[1];
+			const fs = require('fs');
+			const options = BeyondDiffPanel.currentPanel.getFilterOptions();
+
+			// Process Left
+			BeyondDiffPanel.currentPanel._leftPath = leftUri.fsPath;
+			if (fs.existsSync(leftUri.fsPath)) {
+				const leftStats = fs.statSync(leftUri.fsPath);
+				if (leftStats.isDirectory()) {
+					BeyondDiffPanel.currentPanel._leftEntries = await scanDirectory(leftUri.fsPath, leftUri.fsPath, options);
+				} else {
+					BeyondDiffPanel.currentPanel._leftEntries = undefined;
+				}
+			}
+
+			// Process Right
+			BeyondDiffPanel.currentPanel._rightPath = rightUri.fsPath;
+			if (fs.existsSync(rightUri.fsPath)) {
+				const rightStats = fs.statSync(rightUri.fsPath);
+				if (rightStats.isDirectory()) {
+					BeyondDiffPanel.currentPanel._rightEntries = await scanDirectory(rightUri.fsPath, rightUri.fsPath, options);
+				} else {
+					BeyondDiffPanel.currentPanel._rightEntries = undefined;
+				}
+			}
+
+			// Send to Webview
+			BeyondDiffPanel.currentPanel._panel.webview.postMessage({
+				command: 'folderSelected',
+				side: 'left',
+				path: BeyondDiffPanel.currentPanel._leftPath,
+				entries: BeyondDiffPanel.currentPanel._leftEntries
+			});
+			BeyondDiffPanel.currentPanel._panel.webview.postMessage({
+				command: 'folderSelected',
+				side: 'right',
+				path: BeyondDiffPanel.currentPanel._rightPath,
+				entries: BeyondDiffPanel.currentPanel._rightEntries
+			});
+
+			// Trigger Compare
+			if (BeyondDiffPanel.currentPanel._leftEntries && BeyondDiffPanel.currentPanel._rightEntries) {
+				const results = compareTrees(BeyondDiffPanel.currentPanel._leftEntries, BeyondDiffPanel.currentPanel._rightEntries);
+				BeyondDiffPanel.currentPanel._panel.webview.postMessage({
+					command: 'comparisonResults',
+					results: results
+				});
+			} else if (BeyondDiffPanel.currentPanel._leftPath && BeyondDiffPanel.currentPanel._rightPath) {
+				// Fallback to file comparison if at least one is a file
+				vscode.commands.executeCommand('vscode.diff', vscode.Uri.file(BeyondDiffPanel.currentPanel._leftPath), vscode.Uri.file(BeyondDiffPanel.currentPanel._rightPath), 'File Comparison');
+			}
+		}
+	}
+
+	public getFilterOptions(): FilterOptions {
+		return {
+			includeExtensions: this._includeExtensions,
+			excludeExtensions: this._excludeExtensions
+		};
+	}
+
+	private async refreshAll() {
+		const options = this.getFilterOptions();
+		if (this._leftPath) {
+			const fs = require('fs');
+			if (fs.existsSync(this._leftPath) && fs.statSync(this._leftPath).isDirectory()) {
+				this._leftEntries = await scanDirectory(this._leftPath, this._leftPath, options);
+				this._panel.webview.postMessage({
+					command: 'folderSelected',
+					side: 'left',
+					path: this._leftPath,
+					entries: this._leftEntries
+				});
+			}
+		}
+		if (this._rightPath) {
+			const fs = require('fs');
+			if (fs.existsSync(this._rightPath) && fs.statSync(this._rightPath).isDirectory()) {
+				this._rightEntries = await scanDirectory(this._rightPath, this._rightPath, options);
+				this._panel.webview.postMessage({
+					command: 'folderSelected',
+					side: 'right',
+					path: this._rightPath,
+					entries: this._rightEntries
+				});
+			}
+		}
+		if (this._leftEntries && this._rightEntries) {
+			const results = compareTrees(this._leftEntries, this._rightEntries);
+			this._panel.webview.postMessage({
+				command: 'comparisonResults',
+				results: results
+			});
 		}
 	}
 
@@ -116,8 +226,12 @@ class BeyondDiffPanel {
 
 	private constructor(panel: vscode.WebviewPanel, context: vscode.ExtensionContext) {
 		this._panel = panel;
-		this._extensionUri = context.extensionUri;
 		this._context = context;
+		this._extensionUri = context.extensionUri;
+
+		// Load filters from globalState
+		this._includeExtensions = this._context.globalState.get<string[]>('includeExtensions', []);
+		this._excludeExtensions = this._context.globalState.get<string[]>('excludeExtensions', []);
 
 		// Restore state - Only currentTab for session flicker prevention if needed, but paths should be reset on fresh start
 		// As requested, we won't restore paths from workspaceState here.
@@ -150,7 +264,19 @@ class BeyondDiffPanel {
 						vscode.window.showErrorMessage(message.text);
 						return;
 					case 'ready':
+						this._panel.webview.postMessage({
+							command: 'initFilters',
+							includeExtensions: this._includeExtensions,
+							excludeExtensions: this._excludeExtensions
+						});
 						this._restorePaths();
+						return;
+					case 'updateFilters':
+						this._includeExtensions = message.includeExtensions || [];
+						this._excludeExtensions = message.excludeExtensions || [];
+						this._context.globalState.update('includeExtensions', this._includeExtensions);
+						this._context.globalState.update('excludeExtensions', this._excludeExtensions);
+						this.refreshAll();
 						return;
 					case 'selectFolder':
 						const folderUri = await vscode.window.showOpenDialog({
@@ -161,9 +287,10 @@ class BeyondDiffPanel {
 						});
 						if (folderUri && folderUri[0]) {
 							const path = folderUri[0].fsPath;
+							const entries = await scanDirectory(path, path, this.getFilterOptions());
 							if (message.side === 'left') {
 								this._leftPath = path;
-								this._leftEntries = await scanDirectory(path);
+								this._leftEntries = entries;
 								this._panel.webview.postMessage({
 									command: 'folderSelected',
 									side: message.side,
@@ -172,7 +299,7 @@ class BeyondDiffPanel {
 								});
 							} else {
 								this._rightPath = path;
-								this._rightEntries = await scanDirectory(path);
+								this._rightEntries = entries;
 								this._panel.webview.postMessage({
 									command: 'folderSelected',
 									side: message.side,
@@ -270,7 +397,7 @@ class BeyondDiffPanel {
 							if (fs.existsSync(dropPath)) {
 								const stats = fs.statSync(dropPath);
 								if (stats.isDirectory()) {
-									const entries = await scanDirectory(dropPath);
+									const entries = await scanDirectory(dropPath, dropPath, this.getFilterOptions());
 									if (message.side === 'left') {
 										this._leftPath = dropPath;
 										this._leftEntries = entries;
@@ -334,11 +461,11 @@ class BeyondDiffPanel {
 
 	private async _restorePaths() {
 		const fs = require('fs');
-		const path = require('path');
+		const options = this.getFilterOptions();
 		if (this._leftPath && fs.existsSync(this._leftPath)) {
 			const stats = fs.statSync(this._leftPath);
 			if (stats.isDirectory()) {
-				this._leftEntries = await scanDirectory(this._leftPath);
+				this._leftEntries = await scanDirectory(this._leftPath, this._leftPath, options);
 				this._panel.webview.postMessage({
 					command: 'folderSelected',
 					side: 'left',
@@ -356,7 +483,7 @@ class BeyondDiffPanel {
 		if (this._rightPath && fs.existsSync(this._rightPath)) {
 			const stats = fs.statSync(this._rightPath);
 			if (stats.isDirectory()) {
-				this._rightEntries = await scanDirectory(this._rightPath);
+				this._rightEntries = await scanDirectory(this._rightPath, this._rightPath, options);
 				this._panel.webview.postMessage({
 					command: 'folderSelected',
 					side: 'right',
@@ -453,6 +580,16 @@ class BeyondDiffPanel {
 								<span id="right-path">No selection</span>
 							</div>
 							<button class="clear-btn" onclick="clearPaths()" title="Reset All">Clear</button>
+						</div>
+						<div class="filters-bar">
+							<div class="filter-group">
+								<label title="Only show files with these extensions (e.g. .ts, .js)">Include:</label>
+								<input type="text" id="include-extensions" placeholder=".ts, .js, .css">
+							</div>
+							<div class="filter-group">
+								<label title="Hide files with these extensions (e.g. .map, .node)">Exclude:</label>
+								<input type="text" id="exclude-extensions" placeholder=".map, .node_modules">
+							</div>
 						</div>
 					</div>
 					<div class="container active" id="compare-container">

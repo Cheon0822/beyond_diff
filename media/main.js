@@ -213,6 +213,10 @@
     window.addEventListener('message', event => {
         const message = event.data;
         switch (message.command) {
+            case 'initFilters':
+                document.getElementById('include-extensions').value = message.includeExtensions.join(', ');
+                document.getElementById('exclude-extensions').value = message.excludeExtensions.join(', ');
+                break;
             case 'folderSelected':
             case 'fileSelected':
                 if (message.side === 'left') {
@@ -243,6 +247,27 @@
             vscode.postMessage({ command: 'compare' });
         }
     });
+
+    const updateExtensions = () => {
+        const includeVal = document.getElementById('include-extensions').value;
+        const excludeVal = document.getElementById('exclude-extensions').value;
+        
+        const parseExtensions = (str) => {
+            return str.split(',')
+                .map(s => s.trim())
+                .filter(s => s.length > 0)
+                .map(s => s.startsWith('.') ? s : '.' + s);
+        };
+
+        vscode.postMessage({
+            command: 'updateFilters',
+            includeExtensions: parseExtensions(includeVal),
+            excludeExtensions: parseExtensions(excludeVal)
+        });
+    };
+
+    document.getElementById('include-extensions').addEventListener('change', updateExtensions);
+    document.getElementById('exclude-extensions').addEventListener('change', updateExtensions);
 
     vscode.postMessage({ command: 'ready' });
 

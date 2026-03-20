@@ -24,6 +24,10 @@
       {
         "command": "beyond-diff.selectRight",
         "title": "Beyond Diff: Select Right"
+      },
+      {
+        "command": "beyond-diff.compareSelected",
+        "title": "Beyond Diff: Compare Selected"
       }
     ],
     "menus": {
@@ -31,12 +35,17 @@
         {
           "command": "beyond-diff.selectLeft",
           "group": "navigation",
-          "when": "explorerResourceIsFolder || explorerResourceIsFile"
+          "when": "(explorerResourceIsFolder || explorerResourceIsFile) && !listMultiSelect"
         },
         {
           "command": "beyond-diff.selectRight",
           "group": "navigation",
-          "when": "explorerResourceIsFolder || explorerResourceIsFile"
+          "when": "(explorerResourceIsFolder || explorerResourceIsFile) && !listMultiSelect"
+        },
+        {
+          "command": "beyond-diff.compareSelected",
+          "group": "navigation",
+          "when": "listMultiSelect"
         }
       ]
     }

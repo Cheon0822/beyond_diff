@@ -37,7 +37,8 @@
 					"endsPattern": "^\\[watch\\] build finished"
 				},
 				"pattern": {
-					"regexp": "^(.*)$"
+					"regexp": "^✘ \\[ERROR\\] (.*)$",
+					"message": 1
 				}
 			},
 			"group": "build"

@@ -6,13 +6,13 @@ import { scanDirectory, compareTrees, FileEntry } from './comparisonEngine';
 // This method is called when your extension is activated
 // Your extension is activated the very first time the command is executed
 export function activate(context: vscode.ExtensionContext) {
-	console.log('Congratulations, your extension "beyond-diff" is now active!');
+	console.log('Beyond Diff: Activating...');
 
-	const openDisposable = vscode.commands.registerCommand('beyond-diff.open', () => {
-		BeyondDiffPanel.createOrShow(context.extensionUri);
+	const disposable = vscode.commands.registerCommand('beyond-diff.open', () => {
+		BeyondDiffPanel.createOrShow(context);
 	});
 
-	context.subscriptions.push(openDisposable);
+	context.subscriptions.push(disposable);
 }
 
 /**
@@ -28,14 +28,17 @@ class BeyondDiffPanel {
 
 	private readonly _panel: vscode.WebviewPanel;
 	private readonly _extensionUri: vscode.Uri;
+	private readonly _context: vscode.ExtensionContext;
 	private _disposables: vscode.Disposable[] = [];
 	private _leftPath: string | undefined;
 	private _rightPath: string | undefined;
+	private _currentTab: string = 'folder';
 	private _leftEntries: FileEntry[] | undefined;
 	private _rightEntries: FileEntry[] | undefined;
 	private _tempFiles: vscode.Uri[] = [];
 
-	public static createOrShow(extensionUri: vscode.Uri) {
+	public static createOrShow(context: vscode.ExtensionContext) {
+		const extensionUri = context.extensionUri;
 		const column = vscode.window.activeTextEditor
 			? vscode.window.activeTextEditor.viewColumn
 			: undefined;
@@ -54,18 +57,26 @@ class BeyondDiffPanel {
 			{
 				// Enable javascript in the webview
 				enableScripts: true,
+				// Keep the webview state even when not visible
+				retainContextWhenHidden: true,
 
 				// And restrict the webview to only loading content from our extension's `media` directory.
 				localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')]
 			}
 		);
 
-		BeyondDiffPanel.currentPanel = new BeyondDiffPanel(panel, extensionUri);
+		BeyondDiffPanel.currentPanel = new BeyondDiffPanel(panel, context);
 	}
 
-	private constructor(panel: vscode.WebviewPanel, extensionUri: vscode.Uri) {
+	private constructor(panel: vscode.WebviewPanel, context: vscode.ExtensionContext) {
 		this._panel = panel;
-		this._extensionUri = extensionUri;
+		this._extensionUri = context.extensionUri;
+		this._context = context;
+
+		// Restore state
+		this._leftPath = this._context.workspaceState.get<string>('leftPath');
+		this._rightPath = this._context.workspaceState.get<string>('rightPath');
+		this._currentTab = this._context.workspaceState.get<string>('currentTab') || 'folder';
 
 		// Set the webview's initial html content
 		this._update();
@@ -78,7 +89,8 @@ class BeyondDiffPanel {
 		this._panel.onDidChangeViewState(
 			e => {
 				if (this._panel.visible) {
-					this._update();
+					// Don't call _update() here as it resets the entire HTML and scroll position
+					// Only call it if you explicitly need to refresh the content
 				}
 			},
 			null,
@@ -92,6 +104,9 @@ class BeyondDiffPanel {
 					case 'alert':
 						vscode.window.showErrorMessage(message.text);
 						return;
+					case 'ready':
+						this._restorePaths();
+						return;
 					case 'selectFolder':
 						const folderUri = await vscode.window.showOpenDialog({
 							canSelectFolders: true,
@@ -104,6 +119,7 @@ class BeyondDiffPanel {
 							if (message.side === 'left') {
 								this._leftPath = path;
 								this._leftEntries = await scanDirectory(path);
+								this._context.workspaceState.update('leftPath', path);
 								this._panel.webview.postMessage({
 									command: 'folderSelected',
 									side: message.side,
@@ -113,6 +129,7 @@ class BeyondDiffPanel {
 							} else {
 								this._rightPath = path;
 								this._rightEntries = await scanDirectory(path);
+								this._context.workspaceState.update('rightPath', path);
 								this._panel.webview.postMessage({
 									command: 'folderSelected',
 									side: message.side,
@@ -149,9 +166,11 @@ class BeyondDiffPanel {
 							if (message.side === 'left') {
 								this._leftPath = path;
 								this._leftEntries = undefined;
+								this._context.workspaceState.update('leftPath', path);
 							} else {
 								this._rightPath = path;
 								this._rightEntries = undefined;
+								this._context.workspaceState.update('rightPath', path);
 							}
 							this._panel.webview.postMessage({
 								command: 'fileSelected',
@@ -179,7 +198,52 @@ class BeyondDiffPanel {
 						}
 						return;
 					case 'onDrop':
-						vscode.window.showInformationMessage(`Dropped: ${message.fileName} on ${message.side} side. (Full path access is limited in Webview, please use Select buttons for now)`);
+						if (message.path) {
+							let dropPath = message.path;
+							if (dropPath.startsWith('file://')) {
+								dropPath = vscode.Uri.parse(dropPath).fsPath;
+							}
+							
+							const fs = require('fs');
+							if (fs.existsSync(dropPath)) {
+								const stats = fs.statSync(dropPath);
+								if (stats.isDirectory()) {
+									const entries = await scanDirectory(dropPath);
+									if (message.side === 'left') {
+										this._leftPath = dropPath;
+										this._leftEntries = entries;
+									} else {
+										this._rightPath = dropPath;
+										this._rightEntries = entries;
+									}
+									this._context.workspaceState.update(`${message.side}Path`, dropPath);
+									this._panel.webview.postMessage({
+										command: 'folderSelected',
+										side: message.side,
+										path: dropPath,
+										entries: entries
+									});
+								} else {
+									if (message.side === 'left') {
+										this._leftPath = dropPath;
+										this._leftEntries = undefined;
+									} else {
+										this._rightPath = dropPath;
+										this._rightEntries = undefined;
+									}
+									this._context.workspaceState.update(`${message.side}Path`, dropPath);
+									this._panel.webview.postMessage({
+										command: 'fileSelected',
+										side: message.side,
+										path: dropPath
+									});
+								}
+							}
+						}
+						return;
+					case 'switchTab':
+						this._currentTab = message.tab;
+						this._context.workspaceState.update('currentTab', message.tab);
 						return;
 					case 'openDiff':
 						if (this._leftPath && this._rightPath) {
@@ -204,6 +268,47 @@ class BeyondDiffPanel {
 			null,
 			this._disposables
 		);
+	}
+
+	private async _restorePaths() {
+		const fs = require('fs');
+		const path = require('path');
+		if (this._leftPath && fs.existsSync(this._leftPath)) {
+			const stats = fs.statSync(this._leftPath);
+			if (stats.isDirectory()) {
+				this._leftEntries = await scanDirectory(this._leftPath);
+				this._panel.webview.postMessage({
+					command: 'folderSelected',
+					side: 'left',
+					path: this._leftPath,
+					entries: this._leftEntries
+				});
+			} else {
+				this._panel.webview.postMessage({
+					command: 'fileSelected',
+					side: 'left',
+					path: this._leftPath
+				});
+			}
+		}
+		if (this._rightPath && fs.existsSync(this._rightPath)) {
+			const stats = fs.statSync(this._rightPath);
+			if (stats.isDirectory()) {
+				this._rightEntries = await scanDirectory(this._rightPath);
+				this._panel.webview.postMessage({
+					command: 'folderSelected',
+					side: 'right',
+					path: this._rightPath,
+					entries: this._rightEntries
+				});
+			} else {
+				this._panel.webview.postMessage({
+					command: 'fileSelected',
+					side: 'right',
+					path: this._rightPath
+				});
+			}
+		}
 	}
 
 	public dispose() {
@@ -256,6 +361,13 @@ class BeyondDiffPanel {
 				<meta name="viewport" content="width=device-width, initial-scale=1.0">
 				<link href="${styleUri}" rel="stylesheet">
 				<title>Beyond Diff</title>
+				<script>
+					const initialState = ${JSON.stringify({
+						leftPath: this._leftPath,
+						rightPath: this._rightPath,
+						currentTab: this._currentTab
+					})};
+				</script>
 			</head>
 			<body>
 				<div id="app">

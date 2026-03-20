@@ -1,0 +1,62 @@
+{
+	"version": "2.0.0",
+	"options": {
+		"shell": {
+			"executable": "cmd.exe",
+			"args": [
+				"/d",
+				"/c"
+			]
+		}
+	},
+	"tasks": [
+		{
+			"label": "watch",
+			"dependsOn": [
+				"npm: watch:tsc",
+				"npm: watch:esbuild"
+			],
+			"presentation": {
+				"reveal": "never"
+			},
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			}
+		},
+		{
+			"label": "npm: watch:esbuild",
+			"type": "shell",
+			"command": "npm run watch:esbuild",
+			"isBackground": true,
+			"problemMatcher": {
+				"owner": "esbuild",
+				"background": {
+					"activeOnStart": true,
+					"beginsPattern": "^\\[watch\\] build started",
+					"endsPattern": "^\\[watch\\] build finished"
+				},
+				"pattern": {
+					"regexp": "^(.*)$"
+				}
+			},
+			"group": "build"
+		},
+		{
+			"label": "npm: watch:tsc",
+			"type": "shell",
+			"command": "npm run watch:tsc",
+			"isBackground": true,
+			"problemMatcher": "$tsc-watch",
+			"group": "build"
+		},
+		{
+			"label": "npm: watch-tests",
+			"type": "shell",
+			"command": "npm run watch-tests",
+			"isBackground": true,
+			"problemMatcher": "$tsc-watch",
+			"group": "build"
+		}
+	]
+}

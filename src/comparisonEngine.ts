@@ -1,0 +1,102 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
+export interface FileEntry {
+    name: string;
+    relativePath: string;
+    isDirectory: boolean;
+    size?: number;
+    mtime?: number;
+    children?: FileEntry[];
+}
+
+/**
+ * Recursively scans a directory and returns a tree structure of FileEntry objects.
+ */
+export async function scanDirectory(dirPath: string, rootPath: string = dirPath): Promise<FileEntry[]> {
+    const entries: FileEntry[] = [];
+    const files = await fs.promises.readdir(dirPath, { withFileTypes: true });
+
+    for (const file of files) {
+        const fullPath = path.join(dirPath, file.name);
+        const relativePath = path.relative(rootPath, fullPath);
+        
+        if (file.isDirectory()) {
+            const children = await scanDirectory(fullPath, rootPath);
+            entries.push({
+                name: file.name,
+                relativePath,
+                isDirectory: true,
+                children
+            });
+        } else {
+            const stats = await fs.promises.stat(fullPath);
+            entries.push({
+                name: file.name,
+                relativePath,
+                isDirectory: false,
+                size: stats.size,
+                mtime: stats.mtimeMs
+            });
+        }
+    }
+
+    return entries.sort((a, b) => {
+        if (a.isDirectory && !b.isDirectory) return -1;
+        if (!a.isDirectory && b.isDirectory) return 1;
+        return a.name.localeCompare(b.name);
+    });
+}
+
+export type DiffStatus = 'same' | 'different' | 'only-left' | 'only-right';
+
+export interface ComparisonResult {
+    [relativePath: string]: DiffStatus;
+}
+
+/**
+ * Compares two file trees and returns a map of relative paths to their status.
+ */
+export function compareTrees(left: FileEntry[], right: FileEntry[]): ComparisonResult {
+    const result: ComparisonResult = {};
+    const leftMap = new Map<string, FileEntry>();
+    const rightMap = new Map<string, FileEntry>();
+
+    function buildMap(entries: FileEntry[], map: Map<string, FileEntry>) {
+        entries.forEach(entry => {
+            map.set(entry.relativePath, entry);
+            if (entry.children) buildMap(entry.children, map);
+        });
+    }
+
+    buildMap(left, leftMap);
+    buildMap(right, rightMap);
+
+    // Check left entries
+    leftMap.forEach((leftEntry, path) => {
+        const rightEntry = rightMap.get(path);
+        if (!rightEntry) {
+            result[path] = 'only-left';
+        } else if (leftEntry.isDirectory !== rightEntry.isDirectory) {
+            result[path] = 'different';
+        } else if (!leftEntry.isDirectory) {
+            // Compare file metadata
+            if (leftEntry.size !== rightEntry.size || leftEntry.mtime !== rightEntry.mtime) {
+                result[path] = 'different';
+            } else {
+                result[path] = 'same';
+            }
+        } else {
+            result[path] = 'same';
+        }
+    });
+
+    // Check right entries for 'only-right'
+    rightMap.forEach((rightEntry, path) => {
+        if (!leftMap.has(path)) {
+            result[path] = 'only-right';
+        }
+    });
+
+    return result;
+}

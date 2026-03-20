@@ -73,10 +73,9 @@ class BeyondDiffPanel {
 		this._extensionUri = context.extensionUri;
 		this._context = context;
 
-		// Restore state
-		this._leftPath = this._context.workspaceState.get<string>('leftPath');
-		this._rightPath = this._context.workspaceState.get<string>('rightPath');
-		this._currentTab = this._context.workspaceState.get<string>('currentTab') || 'folder';
+		// Restore state - Only currentTab for session flicker prevention if needed, but paths should be reset on fresh start
+		// As requested, we won't restore paths from workspaceState here.
+		this._currentTab = 'folder';
 
 		// Set the webview's initial html content
 		this._update();
@@ -119,7 +118,6 @@ class BeyondDiffPanel {
 							if (message.side === 'left') {
 								this._leftPath = path;
 								this._leftEntries = await scanDirectory(path);
-								this._context.workspaceState.update('leftPath', path);
 								this._panel.webview.postMessage({
 									command: 'folderSelected',
 									side: message.side,
@@ -129,7 +127,6 @@ class BeyondDiffPanel {
 							} else {
 								this._rightPath = path;
 								this._rightEntries = await scanDirectory(path);
-								this._context.workspaceState.update('rightPath', path);
 								this._panel.webview.postMessage({
 									command: 'folderSelected',
 									side: message.side,
@@ -140,18 +137,22 @@ class BeyondDiffPanel {
 						}
 						return;
 					case 'compare':
-						if (this._leftEntries && this._rightEntries) {
-							// Folder comparison
-							const results = compareTrees(this._leftEntries, this._rightEntries);
-							this._panel.webview.postMessage({
-								command: 'comparisonResults',
-								results: results
-							});
-						} else if (this._leftPath && this._rightPath) {
-							// Individual file comparison
-							const leftUri = vscode.Uri.file(this._leftPath);
-							const rightUri = vscode.Uri.file(this._rightPath);
-							vscode.commands.executeCommand('vscode.diff', leftUri, rightUri, 'File Comparison');
+						if (this._leftPath && this._rightPath) {
+							if (this._leftEntries && this._rightEntries) {
+								vscode.window.showInformationMessage('Comparing folders...');
+								const results = compareTrees(this._leftEntries, this._rightEntries);
+								this._panel.webview.postMessage({
+									command: 'comparisonResults',
+									results: results
+								});
+							} else {
+								// Individual file comparison
+								const leftUri = vscode.Uri.file(this._leftPath);
+								const rightUri = vscode.Uri.file(this._rightPath);
+								vscode.commands.executeCommand('vscode.diff', leftUri, rightUri, 'File Comparison');
+							}
+						} else {
+							vscode.window.showErrorMessage('Please select both left and right sides to compare.');
 						}
 						return;
 					case 'selectFile':
@@ -166,11 +167,9 @@ class BeyondDiffPanel {
 							if (message.side === 'left') {
 								this._leftPath = path;
 								this._leftEntries = undefined;
-								this._context.workspaceState.update('leftPath', path);
 							} else {
 								this._rightPath = path;
 								this._rightEntries = undefined;
-								this._context.workspaceState.update('rightPath', path);
 							}
 							this._panel.webview.postMessage({
 								command: 'fileSelected',
@@ -200,9 +199,13 @@ class BeyondDiffPanel {
 					case 'onDrop':
 						if (message.path) {
 							let dropPath = message.path;
-							if (dropPath.startsWith('file://')) {
-								dropPath = vscode.Uri.parse(dropPath).fsPath;
+							if (dropPath.startsWith('file:///')) {
+								dropPath = dropPath.substring(8);
+								if (process.platform === 'win32' && dropPath.startsWith('/')) {
+									dropPath = dropPath.substring(1);
+								}
 							}
+							dropPath = decodeURIComponent(dropPath);
 							
 							const fs = require('fs');
 							if (fs.existsSync(dropPath)) {
@@ -216,7 +219,6 @@ class BeyondDiffPanel {
 										this._rightPath = dropPath;
 										this._rightEntries = entries;
 									}
-									this._context.workspaceState.update(`${message.side}Path`, dropPath);
 									this._panel.webview.postMessage({
 										command: 'folderSelected',
 										side: message.side,
@@ -231,19 +233,19 @@ class BeyondDiffPanel {
 										this._rightPath = dropPath;
 										this._rightEntries = undefined;
 									}
-									this._context.workspaceState.update(`${message.side}Path`, dropPath);
 									this._panel.webview.postMessage({
 										command: 'fileSelected',
 										side: message.side,
 										path: dropPath
 									});
 								}
+							} else {
+								vscode.window.showErrorMessage(`File not found: ${dropPath}`);
 							}
 						}
 						return;
 					case 'switchTab':
 						this._currentTab = message.tab;
-						this._context.workspaceState.update('currentTab', message.tab);
 						return;
 					case 'openDiff':
 						if (this._leftPath && this._rightPath) {
@@ -379,25 +381,29 @@ class BeyondDiffPanel {
 						<div class="tab" onclick="switchTab('file')">File Compare</div>
 						<div class="tab" onclick="switchTab('text')">Text Compare</div>
 					</div>
-					<div class="container active" id="compare-container">
-						<div class="side-panel" id="left-panel">
-							<div class="panel-header">
-								<button onclick="selectFolder('left')">Select Folder</button>
-								<button onclick="selectFile('left')">Select File</button>
+					<div class="compare-header">
+						<div class="path-bar">
+							<div class="path-selection">
+								<button onclick="selectFolder('left')">Left Folder</button>
+								<button onclick="selectFile('left')">Left File</button>
 								<span id="left-path">No selection</span>
 							</div>
-							<div class="tree-container" id="left-tree">
-								<div class="drop-zone-overlay">Drop Folder/File Here</div>
-							</div>
-						</div>
-						<div class="side-panel" id="right-panel">
-							<div class="panel-header">
-								<button onclick="selectFolder('right')">Select Folder</button>
-								<button onclick="selectFile('right')">Select File</button>
+							<div class="path-selection">
+								<button onclick="selectFolder('right')">Right Folder</button>
+								<button onclick="selectFile('right')">Right File</button>
 								<span id="right-path">No selection</span>
 							</div>
-							<div class="tree-container" id="right-tree">
-								<div class="drop-zone-overlay">Drop Folder/File Here</div>
+						</div>
+					</div>
+					<div class="container active" id="compare-container">
+						<div class="unified-diff-container" id="diff-container">
+							<div class="diff-header-row">
+								<div class="header-cell">Left Side</div>
+								<div class="header-cell">Right Side</div>
+							</div>
+							<div class="diff-body" id="diff-body">
+								<!-- Merged rows will be rendered here -->
+								<div class="empty-state">Select folders or files to compare</div>
 							</div>
 						</div>
 					</div>

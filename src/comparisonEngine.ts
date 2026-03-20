@@ -87,6 +87,7 @@ export function compareTrees(left: FileEntry[], right: FileEntry[]): ComparisonR
                 result[path] = 'same';
             }
         } else {
+            // Folder exists on both sides
             result[path] = 'same';
         }
     });

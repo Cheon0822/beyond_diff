@@ -8,8 +8,117 @@
         });
     };
 
+    let leftPath = null;
+    let rightPath = null;
+    let leftEntries = null;
+    let rightEntries = null;
     let comparisonResults = null;
     let currentTab = 'folder';
+
+    function flattenEntries(entries, map, side) {
+        if (!entries) return;
+        entries.forEach(entry => {
+            const existing = map.get(entry.relativePath) || { left: null, right: null };
+            existing[side] = entry;
+            map.set(entry.relativePath, existing);
+            if (entry.children) {
+                flattenEntries(entry.children, map, side);
+            }
+        });
+    }
+
+    function reRenderUnifiedTree() {
+        const body = document.getElementById('diff-body');
+        if (!body) return;
+
+        if (!leftPath && !rightPath) {
+            body.innerHTML = '<div class="empty-state">Select folders or files to compare</div>';
+            return;
+        }
+
+        body.innerHTML = '';
+
+        // Create a map of all unique relative paths
+        const allPaths = new Map();
+
+        if (leftEntries) {
+            flattenEntries(leftEntries, allPaths, 'left');
+        } else if (leftPath && currentTab === 'file') {
+            const name = leftPath.split(/[\\/]/).pop();
+            allPaths.set(name, { left: { name, relativePath: name, isDirectory: false }, right: null });
+        }
+
+        if (rightEntries) {
+            flattenEntries(rightEntries, allPaths, 'right');
+        } else if (rightPath && currentTab === 'file') {
+            const name = rightPath.split(/[\\/]/).pop();
+            const existing = allPaths.get(name) || { left: null, right: null };
+            existing.right = { name, relativePath: name, isDirectory: false };
+            allPaths.set(name, existing);
+        }
+
+        // Sort paths: Alphabetical but keeping relative structure logical
+        const sortedPaths = Array.from(allPaths.keys()).sort((a, b) => {
+            // Sort by path segments to keep folders and their contents together
+            return a.localeCompare(b);
+        });
+
+        if (sortedPaths.length === 0) {
+            body.innerHTML = '<div class="empty-state">No files to display</div>';
+            return;
+        }
+
+        sortedPaths.forEach(path => {
+            const data = allPaths.get(path);
+            const row = document.createElement('div');
+            row.className = 'diff-row';
+            
+            // Indentation - apply to cells, not the row!
+            const depth = path.split(/[\\/]/).length - 1;
+            const indentation = (depth * 25) + 15; // 25px per level + 15px base
+            
+            let statusClass = '';
+            if (comparisonResults && comparisonResults[path]) {
+                statusClass = `diff-${comparisonResults[path]}`;
+            }
+
+            // Left Cell
+            const leftCell = document.createElement('div');
+            leftCell.className = 'diff-cell left';
+            leftCell.style.paddingLeft = `${indentation}px`;
+            if (data.left) {
+                const icon = data.left.isDirectory ? '📁' : '📄';
+                leftCell.innerHTML = `<span class="icon">${icon}</span><span class="label ${statusClass}">${data.left.name}</span>`;
+                if (!data.left.isDirectory) {
+                    leftCell.onclick = () => vscode.postMessage({ command: 'openDiff', relativePath: path });
+                }
+            } else {
+                leftCell.classList.add('placeholder-cell');
+            }
+            row.appendChild(leftCell);
+
+            // Right Cell
+            const rightCell = document.createElement('div');
+            rightCell.className = 'diff-cell right';
+            rightCell.style.paddingLeft = `${indentation}px`;
+            if (data.right) {
+                const icon = data.right.isDirectory ? '📁' : '📄';
+                rightCell.innerHTML = `<span class="icon">${icon}</span><span class="label ${statusClass}">${data.right.name}</span>`;
+                if (!data.right.isDirectory) {
+                    rightCell.onclick = () => vscode.postMessage({ command: 'openDiff', relativePath: path });
+                }
+            } else {
+                rightCell.classList.add('placeholder-cell');
+            }
+            row.appendChild(rightCell);
+
+            body.appendChild(row);
+        });
+    }
+
+    window.selectFolder = function(side) {
+        vscode.postMessage({ command: 'selectFolder', side: side });
+    };
 
     window.switchTab = function(tab) {
         currentTab = tab;
@@ -25,196 +134,100 @@
             document.getElementById('compare-container').classList.add('active');
         }
         
-        vscode.postMessage({
-            command: 'switchTab',
-            tab: tab
-        });
-
+        vscode.postMessage({ command: 'switchTab', tab: tab });
         comparisonResults = null;
-        reRenderTrees();
+        reRenderUnifiedTree();
     };
-
-    // Initialize from state
-    if (typeof initialState !== 'undefined') {
-        if (initialState.leftPath) {
-            document.getElementById('left-path').textContent = initialState.leftPath;
-        }
-        if (initialState.rightPath) {
-            document.getElementById('right-path').textContent = initialState.rightPath;
-        }
-        if (initialState.currentTab) {
-            switchTab(initialState.currentTab);
-        }
-    }
 
     window.selectFile = function(side) {
-        vscode.postMessage({
-            command: 'selectFile',
-            side: side
-        });
+        vscode.postMessage({ command: 'selectFile', side: side });
     };
 
-    // Drag and Drop support
-    ['left', 'right'].forEach(side => {
-        const panel = document.getElementById(`${side}-panel`);
-        
-        panel.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            panel.classList.add('drag-over');
-        });
-
-        panel.addEventListener('dragleave', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            panel.classList.remove('drag-over');
-        });
-
-        panel.addEventListener('drop', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            panel.classList.remove('drag-over');
+    // Robust Drag and Drop
+    function setupDnD() {
+        document.querySelectorAll('.path-selection').forEach((panel, index) => {
+            const side = index === 0 ? 'left' : 'right';
             
-            console.log('Drop event detected. DataTransfer items:', e.dataTransfer.items.length);
-            
-            // Try to get path from various data types
-            let path = e.dataTransfer.getData('text/plain') || 
-                       e.dataTransfer.getData('text/uri-list') ||
-                       e.dataTransfer.getData('text/html');
-            
-            console.log('Raw dropped data:', path);
+            panel.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                panel.style.background = 'rgba(255, 255, 255, 0.1)';
+            });
 
-            // If it's HTML, it might be a VS Code tree item. Try to find a path in it.
-            if (path && path.includes('<')) {
-                // Look for patterns like data-path="..." or file:///...
-                const match = path.match(/file:\/\/\/[^"'>\s]+/);
-                if (match) path = match[0];
-            }
+            panel.addEventListener('dragleave', () => {
+                panel.style.background = '';
+            });
 
-            // If it looks like a URI/path, use it
-            if (path && (path.includes('/') || path.includes('\\'))) {
-                path = path.split('\n')[0].trim();
-                vscode.postMessage({
-                    command: 'onDrop',
-                    side: side,
-                    path: path
-                });
-                return;
-            }
+            panel.addEventListener('drop', (e) => {
+                e.preventDefault();
+                panel.style.background = '';
+                
+                let path = '';
+                if (e.dataTransfer.items) {
+                    for (let i = 0; i < e.dataTransfer.items.length; i++) {
+                        if (e.dataTransfer.items[i].kind === 'string' && e.dataTransfer.items[i].type === 'text/plain') {
+                            path = e.dataTransfer.getData('text/plain');
+                        }
+                    }
+                }
+                
+                if (!path) {
+                    path = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text/uri-list');
+                }
 
-            // Fallback to files array
-            const files = e.dataTransfer.files;
-            if (files && files.length > 0) {
-                vscode.postMessage({
-                    command: 'onDrop',
-                    side: side,
-                    fileName: files[0].name
-                });
-            } else {
-                vscode.postMessage({
-                    command: 'alert',
-                    text: 'Could not resolve path from drop. Please use the Select button.'
-                });
-            }
+                if (path && (path.includes('/') || path.includes('\\'))) {
+                    path = path.split('\n')[0].trim();
+                    vscode.postMessage({ command: 'onDrop', side: side, path: path });
+                }
+            });
         });
-    });
+    }
+    setupDnD();
 
     window.addEventListener('message', event => {
         const message = event.data;
         switch (message.command) {
             case 'folderSelected':
-            case 'fileSelected':
-                const pathId = `${message.side}-path`;
-                const treeId = `${message.side}-tree`;
-                document.getElementById(pathId).textContent = message.path;
-                const treeContainer = document.getElementById(treeId);
-                treeContainer.innerHTML = '';
-                
-                if (message.entries) {
-                    treeContainer.dataset.entries = JSON.stringify(message.entries);
-                    renderTree(message.entries, treeContainer, 0, message.side);
+                if (message.side === 'left') {
+                    leftPath = message.path;
+                    leftEntries = message.entries;
+                    document.getElementById('left-path').textContent = leftPath;
                 } else {
-                    // It's a single file
-                    treeContainer.innerHTML = `<div class="tree-item file same"><span class="icon">📄</span><span class="label">${message.path.split(/[\\/]/).pop()}</span></div>`;
-                    treeContainer.dataset.entries = '';
-                    treeContainer.dataset.filePath = message.path;
+                    rightPath = message.path;
+                    rightEntries = message.entries;
+                    document.getElementById('right-path').textContent = rightPath;
                 }
+                comparisonResults = null;
+                reRenderUnifiedTree();
+                break;
+            case 'fileSelected':
+                if (message.side === 'left') {
+                    leftPath = message.path;
+                    leftEntries = null;
+                    document.getElementById('left-path').textContent = leftPath;
+                } else {
+                    rightPath = message.path;
+                    rightEntries = null;
+                    document.getElementById('right-path').textContent = rightPath;
+                }
+                comparisonResults = null;
+                reRenderUnifiedTree();
                 break;
             case 'comparisonResults':
                 comparisonResults = message.results;
-                reRenderTrees();
+                reRenderUnifiedTree();
                 break;
         }
     });
-
-    function reRenderTrees() {
-        ['left', 'right'].forEach(side => {
-            const treeId = `${side}-tree`;
-            const treeContainer = document.getElementById(treeId);
-            if (treeContainer.dataset.entries) {
-                const entries = JSON.parse(treeContainer.dataset.entries);
-                treeContainer.innerHTML = '';
-                renderTree(entries, treeContainer, 0, side);
-            }
-        });
-    }
-
-    function renderTree(entries, container, depth, side) {
-        entries.forEach(entry => {
-            const item = document.createElement('div');
-            item.className = `tree-item ${entry.isDirectory ? 'directory' : 'file'}`;
-            item.style.paddingLeft = `${depth * 20}px`;
-            
-            // Apply comparison status class
-            if (comparisonResults && comparisonResults[entry.relativePath]) {
-                item.classList.add(comparisonResults[entry.relativePath]);
-            }
-
-            const icon = document.createElement('span');
-            icon.className = 'icon';
-            icon.textContent = entry.isDirectory ? '📁' : '📄';
-            
-            const label = document.createElement('span');
-            label.className = 'label';
-            label.textContent = entry.name;
-            
-            item.appendChild(icon);
-            item.appendChild(label);
-            
-            if (!entry.isDirectory) {
-                item.addEventListener('click', () => {
-                    vscode.postMessage({
-                        command: 'openDiff',
-                        side: side,
-                        relativePath: entry.relativePath
-                    });
-                });
-            }
-            
-            container.appendChild(item);
-            
-            if (entry.children && entry.children.length > 0) {
-                renderTree(entry.children, container, depth + 1, side);
-            }
-        });
-    }
 
     document.getElementById('compare-btn').addEventListener('click', () => {
         if (currentTab === 'text') {
             const leftText = document.getElementById('left-text').value;
             const rightText = document.getElementById('right-text').value;
-            vscode.postMessage({
-                command: 'compareText',
-                leftText,
-                rightText
-            });
+            vscode.postMessage({ command: 'compareText', leftText, rightText });
         } else {
-            vscode.postMessage({
-                command: 'compare'
-            });
+            vscode.postMessage({ command: 'compare' });
         }
     });
 
-    // Notify extension that webview is ready to receive messages
     vscode.postMessage({ command: 'ready' });
 }());

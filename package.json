@@ -3,7 +3,7 @@
   "name": "beyond-diff",
   "displayName": "Beyond Diff",
   "description": "Premium Folder & File Comparison tool with smart filtering and intuitive UI.",
-  "version": "0.0.1",
+  "version": "0.0.4",
   "repository": {
     "type": "git",
     "url": "https://github.com/cyg/beyond-diff"
@@ -23,7 +23,13 @@
     "file compare",
     "beyond diff"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onCommand:beyond-diff.open",
+    "onCommand:beyond-diff.selectLeft",
+    "onCommand:beyond-diff.selectRight",
+    "onCommand:beyond-diff.compareSelected",
+    "onStartupFinished"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
@@ -48,18 +54,18 @@
       "explorer/context": [
         {
           "command": "beyond-diff.selectLeft",
-          "group": "navigation",
-          "when": "(explorerResourceIsFolder || explorerResourceIsFile) && !listMultiSelect"
+          "group": "7_modification",
+          "when": "resourceScheme == file"
         },
         {
           "command": "beyond-diff.selectRight",
-          "group": "navigation",
-          "when": "(explorerResourceIsFolder || explorerResourceIsFile) && !listMultiSelect"
+          "group": "7_modification",
+          "when": "resourceScheme == file"
         },
         {
           "command": "beyond-diff.compareSelected",
-          "group": "navigation",
-          "when": "listMultiSelect"
+          "group": "7_modification",
+          "when": "resourceScheme == file && listMultiSelect"
         }
       ]
     }

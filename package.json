@@ -3,24 +3,28 @@
   "name": "beyond-diff",
   "displayName": "Beyond Diff",
   "description": "Premium Folder & File Comparison tool with smart filtering and intuitive UI.",
-  "version": "0.0.4",
+  "version": "0.0.6",
   "repository": {
     "type": "git",
     "url": "https://github.com/cyg/beyond-diff"
   },
   "icon": "media/icon.png",
   "engines": {
-    "vscode": "^1.110.0"
+    "vscode": "^1.80.0"
   },
   "license": "MIT",
   "categories": [
-    "Other"
+    "Other",
+    "Visualization"
   ],
   "keywords": [
     "diff",
     "compare",
     "folder compare",
     "file compare",
+    "folder-diff",
+    "directory-compare",
+    "beyond-diff",
     "beyond diff"
   ],
   "activationEvents": [
@@ -85,7 +89,7 @@
     "test": "vscode-test"
   },
   "devDependencies": {
-    "@types/vscode": "^1.110.0",
+    "@types/vscode": "^1.80.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "22.x",
     "typescript-eslint": "^8.56.1",

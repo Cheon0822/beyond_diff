@@ -7,6 +7,9 @@
     let rightEntries = null;
     let comparisonResults = null;
     let currentTab = 'compare';
+    let ignoreLineEndings = true;
+    let ignoreTimestamps = true;
+    let showOnlyDifferent = false;
     const collapsedPaths = new Set();
 
     function flattenEntries(entries, map, side) {
@@ -44,17 +47,25 @@
         vscode.postMessage({ command: 'alert', text: 'Paths cleared' });
     };
 
-    function reRenderUnifiedTree() {
-        const body = document.getElementById('diff-body');
-        if (!body) return;
+    window.swapPaths = function() {
+        vscode.postMessage({ command: 'swapPaths' });
+    };
 
-        if (!leftPath && !rightPath) {
-            body.innerHTML = '<div class="empty-state">Select items to compare. Click path text to paste a path manually!</div>';
-            return;
+    window.addExclude = function(pattern) {
+        const input = document.getElementById('exclude-extensions');
+        let current = input.value.trim();
+        const cleanPattern = pattern.startsWith('.') ? pattern : pattern;
+        if (current) {
+            if (!current.includes(cleanPattern)) {
+                input.value = current + ', ' + cleanPattern;
+            }
+        } else {
+            input.value = cleanPattern;
         }
+        updateFilters();
+    };
 
-        body.innerHTML = '';
-
+    function getUnifiedTree() {
         const allPaths = new Map();
         if (leftEntries) flattenEntries(leftEntries, allPaths, 'left');
         if (rightEntries) flattenEntries(rightEntries, allPaths, 'right');
@@ -71,8 +82,48 @@
             existing.right = { name, relativePath: name, isDirectory: false };
             allPaths.set(name, existing);
         }
+        return allPaths;
+    }
 
-        const sortedPaths = Array.from(allPaths.keys()).sort((a, b) => a.localeCompare(b));
+    function reRenderUnifiedTree() {
+        const body = document.getElementById('diff-rows-container');
+        if (!body) return;
+        
+        const scrollContainer = document.getElementById('diff-body');
+        const scrollTop = scrollContainer.scrollTop;
+        body.innerHTML = '';
+        
+        const allPaths = getUnifiedTree();
+        const displayedPaths = new Set();
+        
+        if (showOnlyDifferent && comparisonResults) {
+            for (const [path, status] of Object.entries(comparisonResults)) {
+                if (status !== 'same' && status !== '') {
+                    displayedPaths.add(path);
+                    const segments = path.split(/[\\/]/);
+                    let currentParent = '';
+                    for (let i = 0; i < segments.length - 1; i++) {
+                        currentParent = currentParent ? `${currentParent}/${segments[i]}` : segments[i];
+                        displayedPaths.add(currentParent);
+                    }
+                }
+            }
+        } else {
+            allPaths.forEach((_, path) => displayedPaths.add(path));
+        }
+
+        const sortedPaths = Array.from(allPaths.keys())
+            .filter(path => displayedPaths.has(path))
+            .sort((a, b) => a.localeCompare(b));
+
+        if (sortedPaths.length === 0 && showOnlyDifferent) {
+            body.innerHTML = '<div class="empty-state">No differences found with current settings!</div>';
+            renderMinimap([]);
+            return;
+        }
+
+        const fragment = document.createDocumentFragment();
+        const treeItems = [];
 
         sortedPaths.forEach(path => {
             const segments = path.split(/[\\/]/);
@@ -80,8 +131,7 @@
             let currentParent = '';
             for (let i = 0; i < segments.length - 1; i++) {
                 currentParent = currentParent ? `${currentParent}/${segments[i]}` : segments[i];
-                const checkPath = path.includes('\\') ? currentParent.replace(/\//g, '\\') : currentParent;
-                if (collapsedPaths.has(checkPath)) {
+                if (collapsedPaths.has(currentParent)) {
                     isHidden = true;
                     break;
                 }
@@ -90,23 +140,26 @@
 
             const data = allPaths.get(path);
             const row = document.createElement('div');
-            row.className = 'diff-row';
+            row.className = 'diff-row grid-layout';
             
             const depth = segments.length - 1;
             const indentation = (depth * 25) + 15;
             
             let status = (comparisonResults && comparisonResults[path]) ? comparisonResults[path] : '';
+            if (status === 'same') status = ''; 
+            
             let statusClass = '';
             if (status) {
-                if (status === 'same') statusClass = 'diff-same';
-                else statusClass = 'diff-modified';
+                if (status === 'different') statusClass = 'diff-modified';
+                else if (status === 'only-left') statusClass = 'diff-only-left';
+                else if (status === 'only-right') statusClass = 'diff-only-right';
             }
 
             const isDir = (data.left?.isDirectory || data.right?.isDirectory);
 
-            // Left Cell
+            // Left Slot
             const leftCell = document.createElement('div');
-            leftCell.className = 'diff-cell left';
+            leftCell.className = 'diff-cell left left-slot';
             leftCell.style.paddingLeft = `${indentation}px`;
             if (data.left) {
                 const foldIcon = isDir ? `<span class="fold-icon" onclick="toggleFold('${path}', event)">${collapsedPaths.has(path) ? '▶' : '▼'}</span>` : '<span class="fold-icon"></span>';
@@ -120,11 +173,26 @@
             } else {
                 leftCell.classList.add('placeholder-cell');
             }
+            // 1. Pad Left
+            const padLeft = document.createElement('div');
+            padLeft.className = 'slot-pad-left';
+            row.appendChild(padLeft);
+
             row.appendChild(leftCell);
 
-            // Right Cell
+            // Center Slot (Gutter)
+            const centerCell = document.createElement('div');
+            centerCell.className = 'center-slot';
+            if (status) {
+                const dot = document.createElement('div');
+                dot.className = `status-dot ${statusClass}`;
+                centerCell.appendChild(dot);
+            }
+            row.appendChild(centerCell);
+
+            // Right Slot
             const rightCell = document.createElement('div');
-            rightCell.className = 'diff-cell right';
+            rightCell.className = 'diff-cell right right-slot';
             rightCell.style.paddingLeft = `${indentation}px`;
             if (data.right) {
                 const foldIcon = isDir ? `<span class="fold-icon" onclick="toggleFold('${path}', event)">${collapsedPaths.has(path) ? '▶' : '▼'}</span>` : '<span class="fold-icon"></span>';
@@ -140,8 +208,17 @@
             }
             row.appendChild(rightCell);
 
-            body.appendChild(row);
+            // 5. Pad Right
+            const padRight = document.createElement('div');
+            padRight.className = 'slot-pad-right';
+            row.appendChild(padRight);
+
+            fragment.appendChild(row);
         });
+
+        body.appendChild(fragment);
+        scrollContainer.scrollTop = scrollTop;
+        document.querySelector('.empty-state').style.display = sortedPaths.length ? 'none' : 'block';
     }
 
     window.selectFolder = function(side) {
@@ -216,6 +293,13 @@
             case 'initFilters':
                 document.getElementById('include-extensions').value = message.includeExtensions.join(', ');
                 document.getElementById('exclude-extensions').value = message.excludeExtensions.join(', ');
+                document.getElementById('ignore-line-endings').checked = message.ignoreLineEndings;
+                document.getElementById('ignore-timestamps').checked = message.ignoreTimestamps;
+                document.getElementById('view-diff').checked = message.showOnlyDifferent;
+                document.getElementById('view-all').checked = !message.showOnlyDifferent;
+                ignoreLineEndings = message.ignoreLineEndings;
+                ignoreTimestamps = message.ignoreTimestamps;
+                showOnlyDifferent = message.showOnlyDifferent;
                 break;
             case 'folderSelected':
             case 'fileSelected':
@@ -231,8 +315,29 @@
                 comparisonResults = null;
                 reRenderUnifiedTree();
                 break;
+            case 'pathsSwapped':
+                leftPath = message.leftPath;
+                rightPath = message.rightPath;
+                leftEntries = message.leftEntries;
+                rightEntries = message.rightEntries;
+                document.getElementById('left-path').textContent = leftPath || 'No selection';
+                document.getElementById('right-path').textContent = rightPath || 'No selection';
+                // Note: comparisonResults is NOT cleared here
+                break;
             case 'comparisonResults':
                 comparisonResults = message.results;
+                reRenderUnifiedTree();
+                break;
+            case 'swapResults':
+                if (comparisonResults) {
+                    const newResults = {};
+                    for (const [path, status] of Object.entries(comparisonResults)) {
+                        if (status === 'only-left') newResults[path] = 'only-right';
+                        else if (status === 'only-right') newResults[path] = 'only-left';
+                        else newResults[path] = status;
+                    }
+                    comparisonResults = newResults;
+                }
                 reRenderUnifiedTree();
                 break;
         }
@@ -248,26 +353,42 @@
         }
     });
 
-    const updateExtensions = () => {
+    window.updateFilters = function(isViewChange = false) {
         const includeVal = document.getElementById('include-extensions').value;
         const excludeVal = document.getElementById('exclude-extensions').value;
         
+        const oldShowOnlyDifferent = showOnlyDifferent;
+        ignoreLineEndings = document.getElementById('ignore-line-endings').checked;
+        ignoreTimestamps = document.getElementById('ignore-timestamps').checked;
+        showOnlyDifferent = document.getElementById('view-diff').checked;
+
+        if (isViewChange === true && showOnlyDifferent !== oldShowOnlyDifferent) {
+            // Local re-render for view mode changes
+            reRenderUnifiedTree();
+        }
+
         const parseExtensions = (str) => {
             return str.split(',')
                 .map(s => s.trim())
-                .filter(s => s.length > 0)
-                .map(s => s.startsWith('.') ? s : '.' + s);
+                .filter(s => s.length > 0);
         };
 
         vscode.postMessage({
             command: 'updateFilters',
             includeExtensions: parseExtensions(includeVal),
-            excludeExtensions: parseExtensions(excludeVal)
+            excludeExtensions: parseExtensions(excludeVal),
+            ignoreLineEndings,
+            ignoreTimestamps,
+            showOnlyDifferent
         });
     };
 
-    document.getElementById('include-extensions').addEventListener('change', updateExtensions);
-    document.getElementById('exclude-extensions').addEventListener('change', updateExtensions);
+    document.getElementById('include-extensions').addEventListener('change', () => updateFilters(false));
+    document.getElementById('exclude-extensions').addEventListener('change', () => updateFilters(false));
+    document.getElementById('ignore-line-endings').addEventListener('change', () => updateFilters(false));
+    document.getElementById('ignore-timestamps').addEventListener('change', () => updateFilters(false));
+    document.getElementById('view-diff').addEventListener('change', () => updateFilters(true));
+    document.getElementById('view-all').addEventListener('change', () => updateFilters(true));
 
     vscode.postMessage({ command: 'ready' });
 
@@ -282,4 +403,4 @@
             submitManualPath();
         }
     });
-}());
+})();

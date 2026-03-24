@@ -1,7 +1,7 @@
 // The module 'vscode' contains the VS Code extensibility API
 // Import the module and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
-import { scanDirectory, compareTrees, FileEntry, FilterOptions } from './comparisonEngine';
+import { scanDirectory, compareTrees, FileEntry, FilterOptions, ComparisonOptions } from './comparisonEngine';
 
 // This method is called when your extension is activated
 // Your extension is activated the very first time the command is executed
@@ -47,6 +47,9 @@ class BeyondDiffPanel {
 	private _tempFiles: vscode.Uri[] = [];
 	private _includeExtensions: string[] = [];
 	private _excludeExtensions: string[] = [];
+	private _ignoreLineEndings: boolean = true;
+	private _ignoreTimestamps: boolean = true;
+	private _showOnlyDifferent: boolean = false;
 
 	public static async selectPath(context: vscode.ExtensionContext, side: 'left' | 'right', uri: vscode.Uri) {
 		BeyondDiffPanel.createOrShow(context);
@@ -139,7 +142,16 @@ class BeyondDiffPanel {
 
 			// Trigger Compare
 			if (BeyondDiffPanel.currentPanel._leftEntries && BeyondDiffPanel.currentPanel._rightEntries) {
-				const results = compareTrees(BeyondDiffPanel.currentPanel._leftEntries, BeyondDiffPanel.currentPanel._rightEntries);
+				const results = await compareTrees(
+					BeyondDiffPanel.currentPanel._leftEntries, 
+					BeyondDiffPanel.currentPanel._rightEntries,
+					{
+						ignoreLineEndings: BeyondDiffPanel.currentPanel._ignoreLineEndings,
+						ignoreTimestamps: BeyondDiffPanel.currentPanel._ignoreTimestamps,
+						leftRoot: BeyondDiffPanel.currentPanel._leftPath,
+						rightRoot: BeyondDiffPanel.currentPanel._rightPath
+					}
+				);
 				BeyondDiffPanel.currentPanel._panel.webview.postMessage({
 					command: 'comparisonResults',
 					results: results
@@ -154,7 +166,8 @@ class BeyondDiffPanel {
 	public getFilterOptions(): FilterOptions {
 		return {
 			includeExtensions: this._includeExtensions,
-			excludeExtensions: this._excludeExtensions
+			excludeExtensions: [], // We'll use excludePatterns for everything now or mix
+			excludePatterns: this._excludeExtensions
 		};
 	}
 
@@ -185,7 +198,16 @@ class BeyondDiffPanel {
 			}
 		}
 		if (this._leftEntries && this._rightEntries) {
-			const results = compareTrees(this._leftEntries, this._rightEntries);
+			const results = await compareTrees(
+				this._leftEntries, 
+				this._rightEntries,
+				{
+					ignoreLineEndings: this._ignoreLineEndings,
+					ignoreTimestamps: this._ignoreTimestamps,
+					leftRoot: this._leftPath,
+					rightRoot: this._rightPath
+				}
+			);
 			this._panel.webview.postMessage({
 				command: 'comparisonResults',
 				results: results
@@ -232,6 +254,9 @@ class BeyondDiffPanel {
 		// Load filters from globalState
 		this._includeExtensions = this._context.globalState.get<string[]>('includeExtensions', []);
 		this._excludeExtensions = this._context.globalState.get<string[]>('excludeExtensions', []);
+		this._ignoreLineEndings = this._context.globalState.get<boolean>('ignoreLineEndings', true);
+		this._ignoreTimestamps = this._context.globalState.get<boolean>('ignoreTimestamps', true);
+		this._showOnlyDifferent = this._context.globalState.get<boolean>('showOnlyDifferent', false);
 
 		// Restore state - Only currentTab for session flicker prevention if needed, but paths should be reset on fresh start
 		// As requested, we won't restore paths from workspaceState here.
@@ -267,16 +292,65 @@ class BeyondDiffPanel {
 						this._panel.webview.postMessage({
 							command: 'initFilters',
 							includeExtensions: this._includeExtensions,
-							excludeExtensions: this._excludeExtensions
+							excludeExtensions: this._excludeExtensions,
+							ignoreLineEndings: this._ignoreLineEndings,
+							ignoreTimestamps: this._ignoreTimestamps,
+							showOnlyDifferent: this._showOnlyDifferent
 						});
 						this._restorePaths();
 						return;
 					case 'updateFilters':
+						const oldInclude = JSON.stringify(this._includeExtensions);
+						const oldExclude = JSON.stringify(this._excludeExtensions);
+						const oldLineEndings = this._ignoreLineEndings;
+						const oldTimestamps = this._ignoreTimestamps;
+
 						this._includeExtensions = message.includeExtensions || [];
 						this._excludeExtensions = message.excludeExtensions || [];
+						this._ignoreLineEndings = message.ignoreLineEndings !== undefined ? message.ignoreLineEndings : this._ignoreLineEndings;
+						this._ignoreTimestamps = message.ignoreTimestamps !== undefined ? message.ignoreTimestamps : this._ignoreTimestamps;
+						this._showOnlyDifferent = message.showOnlyDifferent !== undefined ? message.showOnlyDifferent : this._showOnlyDifferent;
+						
 						this._context.globalState.update('includeExtensions', this._includeExtensions);
 						this._context.globalState.update('excludeExtensions', this._excludeExtensions);
-						this.refreshAll();
+						this._context.globalState.update('ignoreLineEndings', this._ignoreLineEndings);
+						this._context.globalState.update('ignoreTimestamps', this._ignoreTimestamps);
+						this._context.globalState.update('showOnlyDifferent', this._showOnlyDifferent);
+						
+						// Only refresh/re-compare if something that affects comparison changed
+						const comparisonChanged = 
+							oldInclude !== JSON.stringify(this._includeExtensions) ||
+							oldExclude !== JSON.stringify(this._excludeExtensions) ||
+							oldLineEndings !== this._ignoreLineEndings ||
+							oldTimestamps !== this._ignoreTimestamps;
+
+						if (comparisonChanged) {
+							this.refreshAll();
+						}
+						// No need to message if only showOnlyDifferent changed, 
+						// as main.js will re-render itself.
+						return;
+					case 'swapPaths':
+						const tempPath = this._leftPath;
+						const tempEntries = this._leftEntries;
+						this._leftPath = this._rightPath;
+						this._leftEntries = this._rightEntries;
+						this._rightPath = tempPath;
+						this._rightEntries = tempEntries;
+						
+						this._context.globalState.update('leftPath', this._leftPath);
+						this._context.globalState.update('rightPath', this._rightPath);
+						
+						this._panel.webview.postMessage({
+							command: 'pathsSwapped',
+							leftPath: this._leftPath,
+							leftEntries: this._leftEntries,
+							rightPath: this._rightPath,
+							rightEntries: this._rightEntries
+						});
+						
+						// Instant swap on frontend, no refreshAll needed
+						this._panel.webview.postMessage({ command: 'swapResults' });
 						return;
 					case 'selectFolder':
 						const folderUri = await vscode.window.showOpenDialog({
@@ -313,7 +387,16 @@ class BeyondDiffPanel {
 						if (this._leftPath && this._rightPath) {
 							if (this._leftEntries && this._rightEntries) {
 								vscode.window.showInformationMessage('Comparing folders...');
-								const results = compareTrees(this._leftEntries, this._rightEntries);
+								const results = await compareTrees(
+									this._leftEntries, 
+									this._rightEntries,
+									{
+										ignoreLineEndings: this._ignoreLineEndings,
+										ignoreTimestamps: this._ignoreTimestamps,
+										leftRoot: this._leftPath,
+										rightRoot: this._rightPath
+									}
+								);
 								this._panel.webview.postMessage({
 									command: 'comparisonResults',
 									results: results
@@ -568,38 +651,77 @@ class BeyondDiffPanel {
 						<div class="tab" onclick="switchTab('text')">Text Compare</div>
 					</div>
 					<div class="compare-header">
-						<div class="path-bar">
-							<div class="path-selection">
+						<div class="path-bar grid-layout">
+							<div class="slot-pad-left"></div>
+							<div class="path-selection left-slot">
 								<button class="icon-btn" onclick="selectFolder('left')" title="Select Folder">📁</button>
 								<button class="icon-btn" onclick="selectFile('left')" title="Select File">📄</button>
 								<span id="left-path">No selection</span>
 							</div>
-							<div class="path-selection">
+							<div class="center-slot">
+								<button id="swap-btn" onclick="swapPaths()" title="Swap Left and Right">⇄</button>
+							</div>
+							<div class="path-selection right-slot">
 								<button class="icon-btn" onclick="selectFolder('right')" title="Select Folder">📁</button>
 								<button class="icon-btn" onclick="selectFile('right')" title="Select File">📄</button>
 								<span id="right-path">No selection</span>
 							</div>
-							<button class="clear-btn" onclick="clearPaths()" title="Reset All">Clear</button>
+							<div class="slot-pad-right"></div>
 						</div>
-						<div class="filters-bar">
-							<div class="filter-group">
-								<label title="Only show files with these extensions (e.g. .ts, .js)">Include:</label>
-								<input type="text" id="include-extensions" placeholder=".ts, .js, .css">
+						<div class="filters-bar grid-layout">
+							<div class="slot-pad-left"></div>
+							<div class="filter-group left-slot">
+								<label title="Only show files with these extensions">Include:</label>
+								<input type="text" id="include-extensions" placeholder=".ts, .js">
 							</div>
-							<div class="filter-group">
-								<label title="Hide files with these extensions (e.g. .map, .node)">Exclude:</label>
-								<input type="text" id="exclude-extensions" placeholder=".map, .node_modules">
+							<div class="center-slot">
+								<button class="clear-btn" onclick="clearPaths()" title="Reset All">
+									<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+										<polyline points="3 6 5 6 21 6"></polyline>
+										<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+										<line x1="10" y1="11" x2="10" y2="17"></line>
+										<line x1="14" y1="11" x2="14" y2="17"></line>
+									</svg>
+								</button>
+							</div>
+							<div class="filter-group right-slot">
+								<label title="Hide specific files or folders">Excludes:</label>
+								<input type="text" id="exclude-extensions" placeholder="node_modules, .git">
+							</div>
+							<div class="slot-pad-right"></div>
+						</div>
+						<div class="options-bar">
+							<div class="option-item">
+								<input type="checkbox" id="ignore-line-endings">
+								<label for="ignore-line-endings">Ignore Line Endings</label>
+							</div>
+							<div class="option-item">
+								<input type="checkbox" id="ignore-timestamps">
+								<label for="ignore-timestamps">Ignore Timestamps</label>
+							</div>
+							<div class="view-toggle">
+								<label>View:</label>
+								<div class="radio-group">
+									<input type="radio" id="view-all" name="view-mode" value="all" checked>
+									<label for="view-all">All</label>
+									<input type="radio" id="view-diff" name="view-mode" value="diff">
+									<label for="view-diff">Different Only</label>
+								</div>
 							</div>
 						</div>
 					</div>
 					<div class="container active" id="compare-container">
 						<div class="unified-diff-container" id="diff-container">
-							<div class="diff-header-row">
-								<div class="header-cell">Left Side</div>
-								<div class="header-cell">Right Side</div>
+							<div class="diff-header-row grid-layout">
+								<div class="slot-pad-left"></div>
+								<div class="header-cell left-slot">Left Side</div>
+								<div class="header-cell center-slot">•••</div>
+								<div class="header-cell right-slot">Right Side</div>
+								<div class="slot-pad-right"></div>
 							</div>
 							<div class="diff-body" id="diff-body">
-								<div class="empty-state">Select items to compare. You can also drag & drop here!</div>
+								<div id="diff-rows-container"></div>
+								<div class="empty-state">Select items to compare.</div>
 							</div>
 						</div>
 					</div>
